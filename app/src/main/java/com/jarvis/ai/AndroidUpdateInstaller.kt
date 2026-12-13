@@ -47,8 +47,8 @@ internal object AndroidUpdateInstaller {
 
         val installer = activity.packageManager.packageInstaller
         val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
-            .setAppPackageName(activity.packageName)
-            .setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
+        params.setAppPackageName(activity.packageName)
+        params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         val sessionId = installer.createSession(params)
         try {
             installer.openSession(sessionId).use { session ->
