@@ -156,7 +156,7 @@ class MainActivity:Activity(){
         val pending=line("Локальная модель","Проверяю GGUF и безопасно сохраняю файл…")
         worker.execute{
             val result=runCatching{
-                val imported=runBlocking{LocalModelFileStore(this@MainActivity).import(uri)}
+                val store=LocalModelFileStore(this@MainActivity);store.cleanupInterruptedImport();val imported=runBlocking{store.import(uri)}
                 runBlocking{localRuntime?.loadModel(imported.file.absolutePath)?:error("Локальный движок ещё не готов")}
                 imported
             }
