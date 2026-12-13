@@ -20,7 +20,10 @@ internal object ModelDownloadProtocol {
         if (fileLength < 0L) return null
         if (fileLength == 0L) return 0L
         if (durableOffset == null || durableOffset < 0L) return null
-        return minOf(fileLength, durableOffset)
+        // A file shorter than its last committed fsync checkpoint indicates an inconsistent
+        // checkpoint/filesystem state. Do not guess that the remaining prefix is trustworthy.
+        if (fileLength < durableOffset) return null
+        return durableOffset
     }
 
     fun matchesRequestedRange(header: String, requestedOffset: Long, expectedTotal: Long): Boolean {
