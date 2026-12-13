@@ -20,7 +20,7 @@ internal class LocalModelFileStore(context: Context) {
     private val root = File(context.filesDir, "models")
     private val resolver = context.contentResolver
 
-    data class ImportedModel(val file: File, val bytes: Long, val sha256: String, val ggufVersion: Int)
+    data class ImportedModel(val file: File, val bytes: Long, val sha256: String, val ggufVersion: Int, val hadPrevious: Boolean)
 
     suspend fun import(uri: Uri): ImportedModel = withContext(Dispatchers.IO) {
         IMPORT_LOCK.withLock {
@@ -28,6 +28,8 @@ internal class LocalModelFileStore(context: Context) {
             val temp = File(root, "qwen3-8b-q4_k_m.gguf.importing")
             val target = File(root, "qwen3-8b-q4_k_m.gguf")
             val backup = File(root, "qwen3-8b-q4_k_m.gguf.previous")
+            val checksumFile = File(root, target.name + ".sha256")
+            val checksumBackup = File(root, target.name + ".sha256.previous")
             val declaredLength = resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: -1L
             require(declaredLength <= MAX_MODEL_BYTES) { "Файл модели превышает допустимый размер 12 ГБ." }
             val available = StatFs(root.absolutePath).availableBytes
@@ -68,13 +70,17 @@ internal class LocalModelFileStore(context: Context) {
                 require(version in 2..3) { "Неподдерживаемая версия GGUF: $version." }
 
                 backup.delete()
-                if (target.exists()) check(target.renameTo(backup)) { "Не удалось сохранить предыдущую модель." }
+                checksumBackup.delete()
+                val hadPrevious = target.exists()
+                if (hadPrevious) check(target.renameTo(backup)) { "Не удалось сохранить предыдущую модель." }
+                if (checksumFile.exists()) check(checksumFile.renameTo(checksumBackup)) { "Не удалось сохранить контрольную сумму предыдущей модели." }
                 if (!temp.renameTo(target)) {
                     if (backup.exists()) backup.renameTo(target)
+                    if (checksumBackup.exists()) checksumBackup.renameTo(checksumFile)
                     error("Не удалось атомарно установить новую модель.")
                 }
                 val sha = digest.digest().joinToString("") { "%02x".format(it) }
-                val checksum = AtomicFile(File(root, target.name + ".sha256"))
+                val checksum = AtomicFile(checksumFile)
                 val stream = checksum.startWrite()
                 try {
                     stream.write(sha.toByteArray(Charsets.US_ASCII))
@@ -84,10 +90,10 @@ internal class LocalModelFileStore(context: Context) {
                     checksum.failWrite(stream)
                     target.delete()
                     if (backup.exists()) backup.renameTo(target)
+                    if (checksumBackup.exists()) checksumBackup.renameTo(checksumFile)
                     throw error
                 }
-                backup.delete()
-                ImportedModel(target, total, sha, version)
+                ImportedModel(target, total, sha, version, hadPrevious)
             } catch (error: Exception) {
                 temp.delete()
                 throw error
@@ -95,11 +101,31 @@ internal class LocalModelFileStore(context: Context) {
         }
     }
 
+
+    fun confirm(model: ImportedModel) {
+        File(root, model.file.name + ".previous").delete()
+        File(root, model.file.name + ".sha256.previous").delete()
+    }
+
+    fun rollback(model: ImportedModel) {
+        val target = model.file
+        val backup = File(root, target.name + ".previous")
+        val checksum = File(root, target.name + ".sha256")
+        val checksumBackup = File(root, target.name + ".sha256.previous")
+        target.delete()
+        checksum.delete()
+        if (model.hadPrevious && backup.exists()) check(backup.renameTo(target)) { "Не удалось восстановить предыдущую модель." }
+        if (checksumBackup.exists()) check(checksumBackup.renameTo(checksum)) { "Не удалось восстановить контрольную сумму предыдущей модели." }
+    }
+
     fun cleanupInterruptedImport() {
         File(root, "qwen3-8b-q4_k_m.gguf.importing").delete()
         val target = File(root, "qwen3-8b-q4_k_m.gguf")
         val backup = File(root, "qwen3-8b-q4_k_m.gguf.previous")
+        val checksum = File(root, target.name + ".sha256")
+        val checksumBackup = File(root, target.name + ".sha256.previous")
         if (!target.exists() && backup.exists()) backup.renameTo(target) else backup.delete()
+        if (!checksum.exists() && checksumBackup.exists()) checksumBackup.renameTo(checksum) else checksumBackup.delete()
     }
 
     private companion object {
