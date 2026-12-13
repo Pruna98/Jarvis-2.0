@@ -84,7 +84,7 @@ private class Builder(private val w:Workspace){
 }
 
 /** OpenAI-compatible provider with bounded tool loop and no secret logging. */
-private class Agent(private val a:Activity,private val s:Secrets,private val m:Memory,private val w:Workspace,private val b:Builder){
+private class Agent(private val a:Activity,private val s:Secrets,private val m:Memory,private val w:Workspace,private val b:Builder,private val local:LocalModelManager){
     private fun schema(name:String,desc:String,props:JSONObject,req:List<String> = emptyList())=JSONObject().put("type","function").put("function",JSONObject().put("name",name).put("description",desc).put("parameters",JSONObject().put("type","object").put("properties",props).put("required",JSONArray(req)).put("additionalProperties",false)))
     private fun github()=GitHubProjectClient(s.githubOwner,s.githubRepo,s.githubToken,s.githubBranch)
     private val tools=JSONArray().apply{
@@ -130,6 +130,53 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         "github_install_latest_release"->{if(!ToolApprovalGate.request(a,"Подтверждение обновления Джарвиса","Скачать Release APK из GitHub Actions, проверить его подпись и передать Android PackageInstaller. Установка потребует подтверждения Android.")) "Обновление отменено или подтверждение не получено." else {val apk=github().downloadReleaseApk(File(a.cacheDir,"jarvis-ci-apk"));AndroidUpdateInstaller.install(a,apk)}}
         else->"Неизвестный инструмент: $n"
     }
+    /** Local-first agent loop: Qwen3 emits constrained JSON tool requests, Jarvis executes them and returns results to the same local context. */
+    fun askLocal(text:String):String{
+        val toolGuide=tools.toString()
+        var prompt="""Запрос пользователя: $text
+
+Ты работаешь локально на устройстве. У тебя есть инструменты ниже. Если для ответа или выполнения задачи нужны данные/действия, выбери ОДИН инструмент и верни строго один JSON-объект:
+{"tool":"точное_имя_инструмента","arguments":{...}}
+После получения результата инструмента продолжи работу. Для окончательного ответа верни:
+{"final":"ответ пользователю"}
+
+Инструменты (JSON Schema):
+$toolGuide
+
+Правила:
+- Не утверждай, что действие выполнено, пока не получил успешный результат инструмента.
+- Для изменения исходников сначала прочитай реальные файлы GitHub, затем используй github_apply_patch. Не изменяй main.
+- Для публикации, установки APK, записи workspace и запуска сборки дождись встроенного подтверждения пользователя.
+- Не раскрывай API-ключи и секреты.
+- Если инструмент не нужен, сразу верни {"final":"..."}.
+- Выводи только JSON, без Markdown и пояснений вне JSON."""
+        repeat(6){
+            val raw=runBlocking{local.generate(prompt)}.trim()
+            val jsonText=raw.substringAfter('{',"").let{body->if(body.isEmpty()) "" else "{"+body.substringBeforeLast('}',"")+"}"}
+            val command=runCatching{if(jsonText.isBlank())null else JSONObject(jsonText)}.getOrNull()
+            val toolName=command?.optString("tool","").orEmpty()
+            if(toolName.isBlank()){
+                val answer=command?.optString("final","").orEmpty().ifBlank{raw}
+                m.add("user",text);m.add("assistant",answer)
+                return answer
+            }
+            val allowed=(0 until tools.length()).any{i->tools.getJSONObject(i).optJSONObject("function")?.optString("name")==toolName}
+            if(!allowed){
+                prompt="Ошибка протокола: инструмент '$toolName' отсутствует в списке. Выбери только доступное имя или верни JSON с final. Доступные инструменты: $toolGuide"
+                return@repeat
+            }
+            val args=command.optJSONObject("arguments")?:JSONObject()
+            val result=runCatching{execute(toolName,args)}.getOrElse{"TOOL_ERROR: ${it.message}"}
+            prompt="""Результат вызова инструмента '$toolName':
+${SecretRedactor.redact(result).take(10000)}
+
+Продолжи исходный запрос: $text
+Если нужен следующий инструмент, верни {"tool":"...","arguments":{...}}.
+Если работа завершена, верни {"final":"..."}.
+Только один JSON-объект."""
+        }
+        error("Локальный агент достиг предела 6 вызовов инструментов. Последнее действие не считается завершённым без проверки результата.")
+    }
     fun ask(text:String):String{
         require(s.model.isNotBlank()&&s.token.isNotBlank()){"Сначала настройте endpoint, модель и API-ключ в настройках."}
         val msgs=m.history();msgs.put(0,JSONObject().put("role","system").put("content","Ты Джарвис 2.0. Отвечай на русском. Ты автономный инженер. Перед изменениями изучи реальные файлы GitHub-репозитория через github_list_files и github_read_file. Подготовь изменения, затем публикуй их только через github_apply_patch в отдельную ветку; main не изменяй. После публикации проверяй github_latest_build и исправляй ошибки по логам CI, которые пользователь может предоставить. Не называй задачу выполненной до успешного CI и проверки APK; сборка не доказывает работу на физическом устройстве. Локальные файлы workspace не являются исходным репозиторием. Произвольные shell-команды запрещены. Workspace: ${w.root}"))
@@ -156,7 +203,7 @@ class MainActivity:Activity(){
     private lateinit var modelStore:LocalModelFileStore
     @Volatile private var localModelReady=false
     private val worker=Executors.newSingleThreadExecutor()
-    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);agent=Agent(this,secrets,memory,workspace,Builder(workspace));localModels=LocalModelManager.create(applicationContext);modelStore=LocalModelFileStore(applicationContext);modelStore.cleanupInterruptedImport();ui();worker.execute{val result=runCatching{runBlocking{localModels.initialize()}};result.onSuccess{runOnUiThread{line("Локальная модель","Движок llama.cpp инициализирован. Выберите GGUF-файл Qwen3-8B.")}}.onFailure{runOnUiThread{line("Локальная модель","Движок недоступен: ${it.message}")}}};if(memory.history().length()==0)line("Джарвис","Каркас 2.0 запущен. Выберите локальную модель Qwen3 для автономной работы.")}
+    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);localModels=LocalModelManager.create(applicationContext);modelStore=LocalModelFileStore(applicationContext);agent=Agent(this,secrets,memory,workspace,Builder(workspace),localModels);modelStore.cleanupInterruptedImport();ui();worker.execute{val init=runCatching{runBlocking{localModels.initialize()}};if(init.isSuccess){val loaded=runCatching{val saved=modelStore.existing();if(saved!=null)runBlocking{localModels.load(saved)};saved};localModelReady=loaded.getOrNull()!=null;runOnUiThread{line("Локальная модель",if(localModelReady)"Сохранённая Qwen3-модель проверена и загружена. Локальный агент и инструменты готовы." else "Движок llama.cpp готов. Выберите GGUF-файл Qwen3-8B через /model.")}}else runOnUiThread{line("Локальная модель","Движок недоступен: ${init.exceptionOrNull()?.message}")}};if(memory.history().length()==0)line("Джарвис","Джарвис 2.0 запущен. Локальная модель подключается через /model.")}
     private fun ui(){
         val root=LinearLayout(this).apply{orientation=1;setPadding(18,20,18,14);setBackgroundColor(0xFF10141D.toInt())}
         val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -173,7 +220,7 @@ class MainActivity:Activity(){
         val pattern=Regex("(?iu)(код|исходник|репозитор|github|git|файл|функц|реализ|добав|создай|создать|доработ|довед|разработ|напис|внедр|интегр|измен|исправ|собери|сборк|apk|обнов|проект|тест|проверь|аудит|саморазвит|техническ\\s+паспорт)")
         return pattern.containsMatchIn(text)
     }
-    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();if(text.equals("/settings",true)||text.equals("настройки",true)){settings();return};if(text.equals("/model",true)||text.equals("выбрать модель",true)){selectModel();return};line("Вы",text);val useAgent=requiresDevelopmentTools(text)||!localModelReady;val pending=line("Джарвис",if(useAgent)"Агент анализирует проект и инструменты…" else "Qwen3 обрабатывает запрос…");worker.execute{val result=runCatching{if(useAgent)agent.ask(text) else runBlocking{localModels.generate(text)}}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();if(text.equals("/settings",true)||text.equals("настройки",true)){settings();return};if(text.equals("/model",true)||text.equals("выбрать модель",true)){selectModel();return};line("Вы",text);val pending=line("Джарвис",if(localModelReady)"Локальный агент анализирует запрос и доступные инструменты…" else "Локальная модель не загружена…");worker.execute{val result=runCatching{if(localModelReady)agent.askLocal(text) else if(secrets.token.isNotBlank())agent.ask(text) else error("Сначала выберите локальную GGUF-модель командой /model. После загрузки она будет выполнять запросы и вызывать инструменты без облачного API.")}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
     private fun selectModel(){val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"};startActivityForResult(intent,REQUEST_MODEL)}
     @Deprecated("Legacy activity result is retained for compatibility with the current Activity-based UI")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
