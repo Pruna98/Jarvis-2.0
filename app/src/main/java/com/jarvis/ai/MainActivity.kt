@@ -86,7 +86,7 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         put(schema("build_project","Запустить разрешённую Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string").put("enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
     }
     private fun call(msg:JSONArray):JSONObject{
-        val u=s.base.trimEnd("/")+"/chat/completions";require(u.startsWith("https://")||u.startsWith("http://"))
+        val u=s.base.trimEnd('/')+"/chat/completions";require(u.startsWith("https://")||u.startsWith("http://"))
         val c=URL(u).openConnection() as HttpURLConnection;c.requestMethod="POST";c.connectTimeout=20000;c.readTimeout=120000;c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer ${s.token}")
         try{val body=JSONObject().put("model",s.model).put("messages",msg).put("tools",tools).put("tool_choice","auto").put("temperature",0.2);c.outputStream.use{it.write(body.toString().toByteArray())};val code=c.responseCode;val text=(if(code in 200..299)c.inputStream else c.errorStream).bufferedReader().use{it.readText()};if(code !in 200..299)error("HTTP $code: "+runCatching{JSONObject(text).optJSONObject("error")?.optString("message")}.getOrNull().orEmpty().take(400));return JSONObject(text)}finally{c.disconnect()}
     }
