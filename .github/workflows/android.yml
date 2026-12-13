@@ -12,6 +12,7 @@ concurrency:
   cancel-in-progress: true
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
+  JARVIS_VERSION_CODE: ${{ github.run_number }}
 jobs:
   verify:
     runs-on: ubuntu-24.04
