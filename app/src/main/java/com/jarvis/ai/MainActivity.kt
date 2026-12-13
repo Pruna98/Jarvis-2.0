@@ -1,95 +1,150 @@
 package com.jarvis.ai
 
-import android.app.Activity
+import android.app.*
 import android.os.Bundle
-import android.graphics.Typeface
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
-import android.widget.Button
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
+import android.widget.*
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
+import org.json.*
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.KeyStore
+import java.util.UUID
+import java.util.concurrent.Executors
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.spec.GCMParameterSpec
 
-class MainActivity : Activity() {
-    private lateinit var conversation: LinearLayout
-
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(24, 32, 24, 20)
-            setBackgroundColor(0xFF10141D.toInt())
+/** Local encrypted settings. The AES key is non-exportable in Android Keystore. */
+private class Secrets(private val a: Activity) {
+    private val p = a.getSharedPreferences("jarvis_secure", 0)
+    private fun key(): java.security.Key {
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        ks.getKey("jarvis.aes.v1",null)?.let{return it}
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES,"AndroidKeyStore").run{
+            init(KeyGenParameterSpec.Builder("jarvis.aes.v1",KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build())
+            generateKey()
         }
-
-        val title = TextView(this).apply {
-            text = "ДЖАРВИС"
-            textSize = 25f
-            setTextColor(0xFFEAF0FF.toInt())
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-        }
-        root.addView(title, LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        ))
-
-        val status = TextView(this).apply {
-            text = "Локальное ядро: подготовка\nМодель: ещё не подключена"
-            textSize = 13f
-            setTextColor(0xFF9EABC2.toInt())
-            gravity = Gravity.CENTER
-            setPadding(0, 10, 0, 20)
-        }
-        root.addView(status)
-
-        val scroll = ScrollView(this)
-        conversation = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-        }
-        scroll.addView(conversation)
-        root.addView(scroll, LinearLayout.LayoutParams(0, 0, 1f))
-
-        val inputRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        val input = EditText(this).apply {
-            hint = "Напиши команду Джарвису"
-            setHintTextColor(0xFF7F8BA1.toInt())
-            setTextColor(0xFFFFFFFF.toInt())
-            setSingleLine(false)
-            minLines = 1
-            maxLines = 4
-            setBackgroundColor(0xFF202938.toInt())
-            setPadding(14, 10, 14, 10)
-        }
-        inputRow.addView(input, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        val send = Button(this).apply {
-            text = "Отправить"
-            setOnClickListener {
-                val message = input.text.toString().trim()
-                if (message.isNotEmpty()) {
-                    addMessage("Ты: $message")
-                    addMessage("Джарвис: локальная языковая модель пока не подключена.")
-                    input.text.clear()
-                }
-            }
-        }
-        inputRow.addView(send)
-        root.addView(inputRow)
-        setContentView(root)
-
-        addMessage("Джарвис 2.0 запущен. Это базовая оболочка; подключение модели и памяти будет следующим этапом.")
     }
+    private fun enc(s:String):String { if(s.isEmpty())return ""; val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(1,key());return Base64.encodeToString(c.iv+c.doFinal(s.toByteArray()),Base64.NO_WRAP) }
+    private fun dec(s:String)=runCatching{val b=Base64.decode(s,Base64.NO_WRAP);val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(2,key(),GCMParameterSpec(128,b.copyOfRange(0,12)));String(c.doFinal(b.copyOfRange(12,b.size)))}.getOrDefault("")
+    var base:String get()=p.getString("base","https://api.openai.com/v1")!!;set(v){p.edit().putString("base",v.trim().trimEnd('/')).apply()}
+    var model:String get()=p.getString("model","")!!;set(v){p.edit().putString("model",v.trim()).apply()}
+    var token:String get()=dec(p.getString("token","")!!);set(v){p.edit().putString("token",enc(v.trim())).apply()}
+}
 
-    private fun addMessage(text: String) {
-        val item = TextView(this).apply {
-            this.text = text
-            textSize = 16f
-            setTextColor(0xFFEAF0FF.toInt())
-            setPadding(12, 12, 12, 12)
-        }
-        conversation.addView(item)
+/** SQLite keeps chats and durable notes on-device. */
+private class Memory(a:Activity):SQLiteOpenHelper(a,"jarvis.db",null,1){
+    override fun onCreate(d:SQLiteDatabase){d.execSQL("CREATE TABLE chat(id INTEGER PRIMARY KEY,role TEXT,body TEXT,ts INTEGER)");d.execSQL("CREATE TABLE notes(id INTEGER PRIMARY KEY,tag TEXT,body TEXT,ts INTEGER)")}
+    override fun onUpgrade(d:SQLiteDatabase,o:Int,n:Int){}
+    fun add(role:String,s:String){writableDatabase.execSQL("INSERT INTO chat(role,body,ts) VALUES(?,?,?)",arrayOf(role,s,System.currentTimeMillis()))}
+    fun history():JSONArray {val a=JSONArray();readableDatabase.rawQuery("SELECT role,body FROM chat ORDER BY id DESC LIMIT 16",null).use{c->val rows=mutableListOf<Pair<String,String>>();while(c.moveToNext())rows.add(c.getString(0) to c.getString(1));rows.asReversed().forEach{a.put(JSONObject().put("role",it.first).put("content",it.second))}};return a}
+    fun save(tag:String,s:String){writableDatabase.execSQL("INSERT INTO notes(tag,body,ts) VALUES(?,?,?)",arrayOf(tag.take(60),s,System.currentTimeMillis()))}
+    fun find(q:String):String{val out=mutableListOf<String>();readableDatabase.rawQuery("SELECT tag,body FROM notes WHERE body LIKE ? OR tag LIKE ? ORDER BY id DESC LIMIT 15",arrayOf("%$q%","%$q%")).use{c->while(c.moveToNext())out.add("[${c.getString(0)}] ${c.getString(1)}")};return out.joinToString("\n").ifBlank{"Ничего не найдено."}}
+}
+
+/** Canonical-path confined workspace; every overwritten file gets a backup. */
+private class Workspace(a:Activity){
+    val root=File(a.filesDir,"workspace").apply{mkdirs()}
+    private val backup=File(a.filesDir,"workspace-backups").apply{mkdirs()}
+    private fun file(p:String):File{val f=File(root,p).canonicalFile;require(f.path.startsWith(root.canonicalPath+File.separator)||f==root){"Запрещён выход за пределы workspace"};return f}
+    fun ls(p:String=".")= (if(p==".")root else file(p)).listFiles().orEmpty().take(250).joinToString("\n"){(if(it.isDirectory)"DIR  " else "FILE ")+it.name}
+    fun read(p:String):String{val f=file(p);require(f.isFile&&f.length()<262144){"Файл отсутствует или больше 256 КБ"};return f.readText()}
+    @Synchronized fun write(p:String,s:String):String{require(s.length<=524288){"Лимит файла 512 КБ"};val f=file(p);f.parentFile?.mkdirs();if(f.exists())f.copyTo(File(backup,"${System.currentTimeMillis()}-${UUID.randomUUID()}-${f.name}"));val t=File(f.parentFile,f.name+".tmp");t.writeText(s);if(f.exists()&&!f.delete()){t.delete();error("Не удалось заменить файл; оригинал сохранён")};check(t.renameTo(f)){"Не удалось атомарно сохранить файл"};return "Файл сохранён: $p; резервная копия создана при перезаписи."}
+    fun search(q:String):String{require(q.isNotBlank());val h=mutableListOf<String>();root.walkTopDown().filter{it.isFile&&it.length()<262144}.take(800).forEach{f->runCatching{f.useLines{ls->ls.forEachIndexed{i,l->if(l.contains(q,true)&&h.size<80)h.add("${f.relativeTo(root)}:${i+1}: ${l.take(240)}")}}}};return h.joinToString("\n").ifBlank{"Совпадений нет."}}
+}
+
+/** Fixed task allowlist; never passes model-authored shell commands to a shell. */
+private class Builder(private val w:Workspace){
+    fun status():String{
+        val sdk=listOf(System.getenv("ANDROID_HOME"),System.getenv("ANDROID_SDK_ROOT"),File(w.root,"android-sdk").absolutePath).filterNotNull().firstOrNull{File(it,"platforms").isDirectory}
+        val gradle=File(w.root,"gradlew")
+        return "Workspace: ${w.root}\nAndroid SDK: ${sdk?: "не найден"}\nGradle wrapper: ${if(gradle.isFile)"есть" else "нет"}\nJava runtime: ${System.getProperty("java.version")}\nСборка внутри приложения возможна только после установки совместимого JDK, Android SDK и Gradle."
     }
+    fun build(task:String):String{require(task in setOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")){"Задача сборки не разрешена"};val wrapper=File(w.root,"gradlew");if(!wrapper.canExecute())return "BUILD_BLOCKED: gradlew отсутствует или не исполняется.\n"+status();val p=ProcessBuilder(wrapper.absolutePath,"--no-daemon",task).directory(w.root).redirectErrorStream(true).start();val out=p.inputStream.bufferedReader().use{it.readText().take(50000)};if(!p.waitFor(20,java.util.concurrent.TimeUnit.MINUTES)){p.destroyForcibly();return "BUILD_TIMEOUT\n$out"};return "BUILD_EXIT_CODE=${p.exitValue()}\n$out"}
+}
+
+/** OpenAI-compatible provider with bounded tool loop and no secret logging. */
+private class Agent(private val a:Activity,private val s:Secrets,private val m:Memory,private val w:Workspace,private val b:Builder){
+    private fun schema(name:String,desc:String,props:JSONObject,req:List<String> = emptyList())=JSONObject().put("type","function").put("function",JSONObject().put("name",name).put("description",desc).put("parameters",JSONObject().put("type","object").put("properties",props).put("required",JSONArray(req)).put("additionalProperties",false)))
+    private val tools=JSONArray().apply{
+        put(schema("workspace_list","Список файлов workspace",JSONObject().put("path",JSONObject().put("type","string"))))
+        put(schema("file_read","Чтение файла workspace",JSONObject().put("path",JSONObject().put("type","string")),listOf("path")))
+        put(schema("file_write","Запись файла с резервной копией",JSONObject().put("path",JSONObject().put("type","string")).put("content",JSONObject().put("type","string")),listOf("path","content")))
+        put(schema("file_search","Поиск по текстам файлов",JSONObject().put("query",JSONObject().put("type","string")),listOf("query")))
+        put(schema("memory_save","Сохранить заметку в локальную память",JSONObject().put("tag",JSONObject().put("type","string")).put("content",JSONObject().put("type","string")),listOf("tag","content")))
+        put(schema("memory_search","Поиск в локальной памяти",JSONObject().put("query",JSONObject().put("type","string")),listOf("query")))
+        put(schema("build_status","Проверить инструменты Android-сборки",JSONObject()))
+        put(schema("build_project","Запустить разрешённую Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string","enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
+    }
+    private fun call(msg:JSONArray):JSONObject{
+        val u=s.base.trimEnd("/")+"/chat/completions";require(u.startsWith("https://")||u.startsWith("http://"))
+        val c=URL(u).openConnection() as HttpURLConnection;c.requestMethod="POST";c.connectTimeout=20000;c.readTimeout=120000;c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer ${s.token}")
+        try{val body=JSONObject().put("model",s.model).put("messages",msg).put("tools",tools).put("tool_choice","auto").put("temperature",0.2);c.outputStream.use{it.write(body.toString().toByteArray())};val code=c.responseCode;val text=(if(code in 200..299)c.inputStream else c.errorStream).bufferedReader().use{it.readText()};if(code !in 200..299)error("HTTP $code: "+runCatching{JSONObject(text).optJSONObject("error")?.optString("message")}.getOrNull().orEmpty().take(400));return JSONObject(text)}finally{c.disconnect()}
+    }
+    private fun execute(n:String,x:JSONObject):String=when(n){
+        "workspace_list"->w.ls(x.optString("path","."))
+        "file_read"->w.read(x.getString("path"))
+        "file_write"->w.write(x.getString("path"),x.getString("content"))
+        "file_search"->w.search(x.getString("query"))
+        "memory_save"->{m.save(x.getString("tag"),x.getString("content")); "Сохранено локально."}
+        "memory_search"->m.find(x.getString("query"))
+        "build_status"->b.status()
+        "build_project"->b.build(x.getString("task"))
+        else->"Неизвестный инструмент: $n"
+    }
+    fun ask(text:String):String{
+        require(s.model.isNotBlank()&&s.token.isNotBlank()){"Сначала настройте endpoint, модель и API-ключ в настройках."}
+        val msgs=m.history();msgs.put(0,JSONObject().put("role","system").put("content","Ты Джарвис 2.0. Отвечай на русском. Ты агент разработки. Работай только инструментами workspace. Не утверждай, что сборка успешна без BUILD_EXIT_CODE=0. Сохраняй исходники и делай резервные копии. Не выдумывай результаты. Произвольные shell-команды запрещены. Workspace: ${w.root}"))
+        msgs.put(JSONObject().put("role","user").put("content",text))
+        repeat(7){
+            val msg=call(msgs).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?:error("Некорректный ответ модели")
+            val tc=msg.optJSONArray("tool_calls")
+            if(tc==null||tc.length()==0){val answer=msg.optString("content","Пустой ответ модели");m.add("user",text);m.add("assistant",answer);return answer}
+            msgs.put(JSONObject().put("role","assistant").put("content",msg.opt("content").takeUnless{it==JSONObject.NULL}).put("tool_calls",tc))
+            for(i in 0 until tc.length()){val t=tc.getJSONObject(i);val f=t.getJSONObject("function");val args=runCatching{JSONObject(f.optString("arguments","{}"))}.getOrElse{JSONObject()};val result=runCatching{execute(f.getString("name"),args)}.getOrElse{"TOOL_ERROR: ${it.message}"};msgs.put(JSONObject().put("role","tool").put("tool_call_id",t.optString("id")).put("content",result.take(10000)))}
+        }
+        error("Достигнут предел 7 циклов инструментов. Разбейте задачу на части.")
+    }
+}
+
+class MainActivity:Activity(){
+    private lateinit var secrets:Secrets
+    private lateinit var memory:Memory
+    private lateinit var workspace:Workspace
+    private lateinit var agent:Agent
+    private lateinit var feed:LinearLayout
+    private lateinit var entry:EditText
+    private val worker=Executors.newSingleThreadExecutor()
+    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);agent=Agent(this,secrets,memory,workspace,Builder(workspace));ui();if(memory.history().length()==0)line("Джарвис","Каркас 2.0 запущен. Настройте модель в «Настройки».")}
+    private fun ui(){
+        val root=LinearLayout(this).apply{orientation=1;setPadding(18,20,18,14);setBackgroundColor(0xFF10141D.toInt())}
+        val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        head.addView(TextView(this).apply{text="ДЖАРВИС 2.0";textSize=22f;setTextColor(-1)},LinearLayout.LayoutParams(0,-2,1f))
+        head.addView(Button(this).apply{text="Настройки";setOnClickListener{settings()}})
+        root.addView(head);root.addView(TextView(this).apply{text="Локальная память • workspace • агентные инструменты";setTextColor(0xFF9EABC2.toInt());textSize=12f})
+        val scroll=ScrollView(this);feed=LinearLayout(this).apply{orientation=1};scroll.addView(feed);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        entry=EditText(this).apply{hint="Команда Джарвису";setTextColor(-1);setHintTextColor(0xFF9EABC2.toInt());maxLines=4}
+        row.addView(entry,LinearLayout.LayoutParams(0,-2,1f));row.addView(Button(this).apply{text="Отправить";setOnClickListener{send()}})
+        root.addView(row);setContentView(root)
+    }
+    private fun line(who:String,text:String):View{val v=TextView(this).apply{this.text="$who: $text";textSize=15f;setTextColor(-1);setPadding(12,10,12,10);setBackgroundColor(0xFF1B2432.toInt())};feed.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7});return v}
+    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис","Выполняю…");worker.execute{val result=runCatching{agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun settings(){
+        val box=LinearLayout(this).apply{orientation=1;setPadding(20,4,20,0)}
+        fun field(h:String,v:String,secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);if(secret)inputType=129}
+        val base=field("API base URL",secrets.base);val model=field("ID модели",secrets.model);val token=field("API-ключ",secrets.token,true)
+        box.addView(base);box.addView(model);box.addView(token)
+        AlertDialog.Builder(this).setTitle("Модель и API").setView(box).setPositiveButton("Сохранить"){_,_->secrets.base=base.text.toString();secrets.model=model.text.toString();secrets.token=token.text.toString();Toast.makeText(this,"Ключ сохранён в Android Keystore",Toast.LENGTH_SHORT).show()}.setNegativeButton("Отмена",null).show()
+    }
+    override fun onDestroy(){worker.shutdownNow();memory.close();super.onDestroy()}
 }
