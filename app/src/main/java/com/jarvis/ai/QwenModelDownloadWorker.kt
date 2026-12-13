@@ -57,7 +57,12 @@ internal class QwenModelDownloadWorker(
             if (runCatching { store.existing() }.getOrNull() != null) return@withContext Result.success()
 
             setForeground(foregroundInfo(0))
-            val resumeMetadata = readMetadata(store.downloadMetadataFile())
+            val metadataFile = store.downloadMetadataFile()
+            if (part.length() > QwenModelSpec.EXPECTED_BYTES) {
+                part.delete()
+                metadataFile.delete()
+            }
+            val resumeMetadata = readMetadata(metadataFile)
             val durableOffset = resumeMetadata.getProperty("durable_bytes")?.toLongOrNull()
             val safeOffset = ModelDownloadProtocol.safeResumeOffset(part.length(), durableOffset) ?: 0L
             val remaining = (QwenModelSpec.EXPECTED_BYTES - safeOffset).coerceAtLeast(0L)
