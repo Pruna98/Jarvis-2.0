@@ -93,7 +93,7 @@ internal class GitHubProjectClient(
             .put("message", JSONObject().put("headline", message)))
         val data = graphql(query, variables)
         val commit = data.getJSONObject("createCommitOnBranch").getJSONObject("commit")
-        return "PATCH_COMMITTED\\nBranch: $branch\\nCommit: ${commit.getString("oid")}\\nFiles: ${files.length()}\\nCI: push workflow should start automatically."
+        return "PATCH_COMMITTED\nBranch: $branch\nCommit: ${commit.getString("oid")}\nFiles: ${files.length()}\nCI: push workflow should start automatically."
     }
 
     fun downloadReleaseApk(cacheDir: java.io.File): java.io.File {
