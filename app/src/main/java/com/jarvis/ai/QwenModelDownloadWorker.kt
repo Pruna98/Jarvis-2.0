@@ -76,8 +76,14 @@ internal class QwenModelDownloadWorker(
             }
 
             downloadResumable(part, store.downloadMetadataFile())
+            currentCoroutineContext().ensureActive()
             val installed = store.installDownloadedFile(part, QwenModelSpec.EXPECTED_BYTES, QwenModelSpec.SHA256)
-            notifyFinished(true, "Qwen3 загружена и проверена: " + installed.bytes + " байт, SHA-256 совпадает.")
+            val completionMessage = if (installed.sha256 == QwenModelSpec.SHA256) {
+                "Qwen3 загружена и проверена: " + installed.bytes + " байт, SHA-256 совпадает."
+            } else {
+                "Во время загрузки была установлена другая локальная модель. Она сохранена; фоновая загрузка не стала её перезаписывать."
+            }
+            notifyFinished(true, completionMessage)
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
