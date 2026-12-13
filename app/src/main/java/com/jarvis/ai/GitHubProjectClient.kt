@@ -95,11 +95,13 @@ internal class GitHubProjectClient(
 
     fun downloadReleaseApk(cacheDir: java.io.File): java.io.File {
         requireConfigured()
+        val currentHead = request("GET", "$repoPath/git/ref/heads/${segment(branch)}")
+            .getJSONObject("object").getString("sha")
         val runs = request("GET", "$repoPath/actions/runs?branch=${segment(branch)}&event=push&per_page=20")
             .optJSONArray("workflow_runs") ?: JSONArray()
         for (i in 0 until runs.length()) {
             val run = runs.getJSONObject(i)
-            if (run.optString("conclusion") != "success") continue
+            if (run.optString("head_sha") != currentHead || run.optString("conclusion") != "success") continue
             val runId = run.optLong("id")
             val artifacts = request("GET", "$repoPath/actions/runs/$runId/artifacts")
                 .optJSONArray("artifacts") ?: continue
@@ -145,7 +147,7 @@ internal class GitHubProjectClient(
                 }
             }
         }
-        error("No unexpired jarvis-2.0-release artifact from a successful CI run.")
+        error("No successful Release build exists for the current working-branch commit $currentHead. Refusing to install a stale APK.")
     }
 
     fun latestBuild(): String {
