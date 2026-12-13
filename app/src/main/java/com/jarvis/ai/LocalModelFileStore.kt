@@ -67,7 +67,7 @@ internal class LocalModelFileStore(context: Context) {
                     ((header[5].toInt() and 0xff) shl 8) or
                     ((header[6].toInt() and 0xff) shl 16) or
                     ((header[7].toInt() and 0xff) shl 24)
-                require(version in 2..3) { "Неподдерживаемая версия GGUF: $version." }
+                if (version !in 2..3) throw ModelIntegrityException("Неподдерживаемая версия GGUF: $version.")
 
                 backup.delete()
                 checksumBackup.delete()
@@ -116,7 +116,7 @@ internal class LocalModelFileStore(context: Context) {
     fun installDownloadedFile(part: File, expectedBytes: Long, expectedSha256: String): ImportedModel =
         IMPORT_LOCK.withLock {
             check(part.canonicalFile == downloadPartFile().canonicalFile) { "Недопустимый путь временной модели." }
-            require(part.isFile && part.length() == expectedBytes) { "Размер загруженной модели не совпадает с эталонным." }
+            if (!part.isFile || part.length() != expectedBytes) throw ModelIntegrityException("Размер загруженной модели не совпадает с эталонным.")
             val digest = MessageDigest.getInstance("SHA-256")
             part.inputStream().buffered().use { input ->
                 val buffer = ByteArray(1024 * 1024)
@@ -130,8 +130,8 @@ internal class LocalModelFileStore(context: Context) {
             if (sha != expectedSha256) throw ModelIntegrityException("SHA-256 модели не совпадает с эталоном Qwen. Частичный файл будет удалён.")
             val header = ByteArray(8)
             part.inputStream().use { input ->
-                require(input.read(header) == header.size && String(header, 0, 4, Charsets.US_ASCII) == "GGUF") {
-                    "Загруженный файл не является GGUF-моделью."
+                if (input.read(header) != header.size || String(header, 0, 4, Charsets.US_ASCII) != "GGUF") {
+                    throw ModelIntegrityException("Загруженный файл не является GGUF-моделью.")
                 }
             }
             val version = (header[4].toInt() and 0xff) or
