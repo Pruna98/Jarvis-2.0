@@ -1,3 +1,3 @@
 # Build status
 
-Initial Android project scaffold committed. A push after adding the workflow triggers the first CI build.
+The CI pipeline builds and signs APKs on GitHub Actions. This is separate from the planned on-device build engine; local Android compilation is not yet implemented.

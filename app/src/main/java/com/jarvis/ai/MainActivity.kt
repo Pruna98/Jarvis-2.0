@@ -62,14 +62,14 @@ private class Workspace(a:Activity){
     fun search(q:String):String{require(q.isNotBlank());val h=mutableListOf<String>();root.walkTopDown().filter{it.isFile&&it.length()<262144}.take(800).forEach{f->runCatching{f.useLines{ls->ls.forEachIndexed{i,l->if(l.contains(q,true)&&h.size<80)h.add("${f.relativeTo(root)}:${i+1}: ${l.take(240)}")}}}};return h.joinToString("\n").ifBlank{"Совпадений нет."}}
 }
 
-/** Fixed task allowlist; never passes model-authored shell commands to a shell. */
+/** Build diagnostics and a bounded runner. The app does not bundle an Android toolchain yet. */
 private class Builder(private val w:Workspace){
     fun status():String{
         val sdk=listOf(System.getenv("ANDROID_HOME"),System.getenv("ANDROID_SDK_ROOT"),File(w.root,"android-sdk").absolutePath).filterNotNull().firstOrNull{File(it,"platforms").isDirectory}
         val gradle=File(w.root,"gradlew")
-        return "Workspace: ${w.root}\nAndroid SDK: ${sdk?: "не найден"}\nGradle wrapper: ${if(gradle.isFile)"есть" else "нет"}\nJava runtime: ${System.getProperty("java.version")}\nСборка внутри приложения возможна только после установки совместимого JDK, Android SDK и Gradle."
+        return "Workspace: ${w.root}\nAndroid SDK: ${sdk?: "не найден"}\nGradle wrapper: ${if(gradle.isFile)"есть" else "нет"}\nJava runtime: ${System.getProperty("java.version")}\nOn-device toolchain: не установлен. Для локальной Android-сборки нужны совместимые Android JDK/Gradle/SDK и Android-совместимые build tools."
     }
-    fun build(task:String):String{require(task in setOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")){"Задача сборки не разрешена"};val wrapper=File(w.root,"gradlew");if(!wrapper.canExecute())return "BUILD_BLOCKED: gradlew отсутствует или не исполняется.\n"+status();val p=ProcessBuilder(wrapper.absolutePath,"--no-daemon",task).directory(w.root).redirectErrorStream(true).start();val out=p.inputStream.bufferedReader().use{it.readText().take(50000)};if(!p.waitFor(20,java.util.concurrent.TimeUnit.MINUTES)){p.destroyForcibly();return "BUILD_TIMEOUT\n$out"};return "BUILD_EXIT_CODE=${p.exitValue()}\n$out"}
+    fun build(task:String):String = BuildProcessRunner().run(w.root, task)
 }
 
 /** OpenAI-compatible provider with bounded tool loop and no secret logging. */
