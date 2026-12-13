@@ -242,7 +242,7 @@ class MainActivity:Activity(){
                 val saved=runCatching { modelStore.existing() }.getOrNull()
                 if(saved!=null) {
                     val loaded=runCatching { runBlocking { localModels.load(saved) }; modelStore.confirm(saved) }
-                    if(!loaded.isSuccess) runCatching { modelStore.rollback(saved) }
+                    if(!loaded.isSuccess && saved.hadPrevious) runCatching { modelStore.rollback(saved) }
                     localModelReady=loaded.isSuccess
                     runOnUiThread { line("Локальная модель", if(loaded.isSuccess) "Сохранённая Qwen3-модель проверена и загружена. Локальный агент готов." else "Не удалось загрузить сохранённую модель: ${loaded.exceptionOrNull()?.message}") }
                 } else {
