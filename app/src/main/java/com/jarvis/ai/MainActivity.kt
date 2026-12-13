@@ -83,7 +83,7 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         put(schema("memory_save","Сохранить заметку в локальную память",JSONObject().put("tag",JSONObject().put("type","string")).put("content",JSONObject().put("type","string")),listOf("tag","content")))
         put(schema("memory_search","Поиск в локальной памяти",JSONObject().put("query",JSONObject().put("type","string")),listOf("query")))
         put(schema("build_status","Проверить инструменты Android-сборки",JSONObject()))
-        put(schema("build_project","Запустить разрешённую Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string","enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
+        put(schema("build_project","Запустить разрешённую Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string").put("enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
     }
     private fun call(msg:JSONArray):JSONObject{
         val u=s.base.trimEnd("/")+"/chat/completions";require(u.startsWith("https://")||u.startsWith("http://"))
