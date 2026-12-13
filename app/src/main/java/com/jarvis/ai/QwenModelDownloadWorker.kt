@@ -287,7 +287,7 @@ internal class QwenModelDownloadWorker(
     companion object {
         private const val CHANNEL_ID = "jarvis_model_download"
         private const val NOTIFICATION_ID = 2308
-        private const val MAX_RETRIES = 12
+        private const val MAX_RETRIES = 100
         private const val STORAGE_HEADROOM = 512L * 1024 * 1024
         private const val SYNC_INTERVAL_BYTES = 8L * 1024 * 1024
 
