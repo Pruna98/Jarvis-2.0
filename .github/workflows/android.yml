@@ -18,6 +18,9 @@ jobs:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Align upstream llama.cpp NDK with installed toolchain
+        run: |
+          sed -i '/ndkVersion = "29.0.13113456"/d' app/src/main/cpp/llama.cpp/examples/llama.android/lib/build.gradle.kts
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
