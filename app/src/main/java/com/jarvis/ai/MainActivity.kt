@@ -46,6 +46,10 @@ private class Secrets(private val a: Activity) {
     var base:String get()=p.getString("base","https://api.openai.com/v1")!!;set(v){p.edit().putString("base",v.trim().trimEnd('/')).apply()}
     var model:String get()=p.getString("model","")!!;set(v){p.edit().putString("model",v.trim()).apply()}
     var token:String get()=dec(p.getString("token","")!!);set(v){p.edit().putString("token",enc(v.trim())).apply()}
+    var githubOwner:String get()=p.getString("github_owner","Pruna98")!!;set(v){p.edit().putString("github_owner",v.trim()).apply()}
+    var githubRepo:String get()=p.getString("github_repo","Jarvis-2.0")!!;set(v){p.edit().putString("github_repo",v.trim()).apply()}
+    var githubToken:String get()=dec(p.getString("github_token","")!!);set(v){p.edit().putString("github_token",enc(v.trim())).apply()}
+    var githubBranch:String get()=p.getString("github_branch","jarvis-agent")!!;set(v){p.edit().putString("github_branch",v.trim()).apply()}
 }
 
 /** SQLite keeps chats and durable notes on-device. */
@@ -82,6 +86,7 @@ private class Builder(private val w:Workspace){
 /** OpenAI-compatible provider with bounded tool loop and no secret logging. */
 private class Agent(private val a:Activity,private val s:Secrets,private val m:Memory,private val w:Workspace,private val b:Builder){
     private fun schema(name:String,desc:String,props:JSONObject,req:List<String> = emptyList())=JSONObject().put("type","function").put("function",JSONObject().put("name",name).put("description",desc).put("parameters",JSONObject().put("type","object").put("properties",props).put("required",JSONArray(req)).put("additionalProperties",false)))
+    private fun github()=GitHubProjectClient(s.githubOwner,s.githubRepo,s.githubToken,s.githubBranch)
     private val tools=JSONArray().apply{
         put(schema("workspace_list","Список файлов workspace",JSONObject().put("path",JSONObject().put("type","string"))))
         put(schema("file_read","Чтение файла workspace",JSONObject().put("path",JSONObject().put("type","string")),listOf("path")))
@@ -90,7 +95,18 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         put(schema("memory_save","Сохранить заметку в локальную память",JSONObject().put("tag",JSONObject().put("type","string")).put("content",JSONObject().put("type","string")),listOf("tag","content")))
         put(schema("memory_search","Поиск в локальной памяти",JSONObject().put("query",JSONObject().put("type","string")),listOf("query")))
         put(schema("build_status","Проверить инструменты Android-сборки",JSONObject()))
-        put(schema("build_project","Запустить разрешённую Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string").put("enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
+        put(schema("build_project","Запустить разрешённую локальную Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string").put("enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
+        put(schema("github_status","Проверить подключение к исходному GitHub-репозиторию",JSONObject()))
+        put(schema("github_list_files","Получить дерево исходного проекта",JSONObject().put("ref",JSONObject().put("type","string"))))
+        put(schema("github_read_file","Прочитать файл настоящего GitHub-репозитория",JSONObject().put("path",JSONObject().put("type","string")).put("ref",JSONObject().put("type","string")),listOf("path")))
+        val fileSchema=JSONObject().put("type","object").put("properties",JSONObject()
+            .put("path",JSONObject().put("type","string")).put("content",JSONObject().put("type","string")))
+            .put("required",JSONArray(listOf("path","content"))).put("additionalProperties",false)
+        put(schema("github_apply_patch","Атомарно записать до 20 полных файлов в отдельную ветку GitHub; никогда не изменяет main",JSONObject()
+            .put("message",JSONObject().put("type","string"))
+            .put("files",JSONObject().put("type","array").put("minItems",1).put("maxItems",20).put("items",fileSchema)),listOf("message","files")))
+        put(schema("github_latest_build","Проверить последний CI-запуск и доступные артефакты рабочей ветки",JSONObject()))
+        put(schema("github_install_latest_release","Скачать последний успешно собранный Release APK, проверить package ID, версию и подпись, затем передать Android установщику с обязательным подтверждением пользователя",JSONObject()))
     }
     private fun call(msg:JSONArray):JSONObject{
         val u=s.base.trimEnd('/')+"/chat/completions";require(u.startsWith("https://")) { "Разрешены только HTTPS endpoint-адреса." }
@@ -106,11 +122,17 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         "memory_search"->m.find(x.getString("query"))
         "build_status"->b.status()
         "build_project"->{val task=x.getString("task");if(!ToolApprovalGate.request(a,"Подтверждение сборки","Gradle task: "+task+"; скрипты сборки могут выполнять код.")) "Сборка отменена или подтверждение не получено." else b.build(task)}
+        "github_status"->github().status()
+        "github_list_files"->github().listFiles(x.optString("ref",s.githubBranch))
+        "github_read_file"->github().readFile(x.getString("path"),x.optString("ref",s.githubBranch))
+        "github_apply_patch"->{val files=x.getJSONArray("files");val msg=x.getString("message");if(!ToolApprovalGate.request(a,"Подтверждение публикации изменений в GitHub","Репозиторий: ${s.githubOwner}/${s.githubRepo}\nВетка: ${s.githubBranch}\nФайлов: ${files.length()}\nИзменения попадут в отдельную ветку и запустят CI.")) "Публикация отменена или подтверждение не получено." else github().applyPatch(files,msg)}
+        "github_latest_build"->github().latestBuild()
+        "github_install_latest_release"->{if(!ToolApprovalGate.request(a,"Подтверждение обновления Джарвиса","Скачать Release APK из GitHub Actions, проверить его подпись и передать Android PackageInstaller. Установка потребует подтверждения Android.")) "Обновление отменено или подтверждение не получено." else {val apk=github().downloadReleaseApk(File(a.cacheDir,"jarvis-ci-apk"));AndroidUpdateInstaller.install(a,apk)}}
         else->"Неизвестный инструмент: $n"
     }
     fun ask(text:String):String{
         require(s.model.isNotBlank()&&s.token.isNotBlank()){"Сначала настройте endpoint, модель и API-ключ в настройках."}
-        val msgs=m.history();msgs.put(0,JSONObject().put("role","system").put("content","Ты Джарвис 2.0. Отвечай на русском. Ты агент разработки. Работай только инструментами workspace. Не утверждай, что сборка успешна без BUILD_EXIT_CODE=0. Сохраняй исходники и делай резервные копии. Не выдумывай результаты. Произвольные shell-команды запрещены. Workspace: ${w.root}"))
+        val msgs=m.history();msgs.put(0,JSONObject().put("role","system").put("content","Ты Джарвис 2.0. Отвечай на русском. Ты автономный инженер. Перед изменениями изучи реальные файлы GitHub-репозитория через github_list_files и github_read_file. Подготовь изменения, затем публикуй их только через github_apply_patch в отдельную ветку; main не изменяй. После публикации проверяй github_latest_build и исправляй ошибки по логам CI, которые пользователь может предоставить. Не называй задачу выполненной до успешного CI и проверки APK; сборка не доказывает работу на физическом устройстве. Локальные файлы workspace не являются исходным репозиторием. Произвольные shell-команды запрещены. Workspace: ${w.root}"))
         msgs.put(JSONObject().put("role","user").put("content",text))
         repeat(7){
             val msg=call(msgs).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")?:error("Некорректный ответ модели")
@@ -178,8 +200,13 @@ class MainActivity:Activity(){
         val box=LinearLayout(this).apply{orientation=1;setPadding(20,4,20,0)}
         fun field(h:String,v:String,secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);if(secret)inputType=129}
         val base=field("API base URL",secrets.base);val model=field("ID модели",secrets.model);val token=field("API-ключ",secrets.token,true)
+        val owner=field("GitHub owner",secrets.githubOwner);val repo=field("GitHub repository",secrets.githubRepo)
+        val ghToken=field("GitHub fine-grained token (Contents: RW, Actions: Read)",secrets.githubToken,true)
+        val ghBranch=field("Рабочая GitHub-ветка",secrets.githubBranch)
         box.addView(base);box.addView(model);box.addView(token)
-        AlertDialog.Builder(this).setTitle("Модель и API").setView(box).setPositiveButton("Сохранить"){_,_->secrets.base=base.text.toString();secrets.model=model.text.toString();secrets.token=token.text.toString();Toast.makeText(this,"Ключ сохранён в Android Keystore",Toast.LENGTH_SHORT).show()}.setNegativeButton("Отмена",null).show()
+        box.addView(TextView(this).apply{text="Исходный проект и CI";setTextColor(-1);textSize=16f})
+        box.addView(owner);box.addView(repo);box.addView(ghToken);box.addView(ghBranch)
+        AlertDialog.Builder(this).setTitle("Настройки").setView(ScrollView(this).apply{addView(box)}).setPositiveButton("Сохранить"){_,_->secrets.base=base.text.toString();secrets.model=model.text.toString();secrets.token=token.text.toString();secrets.githubOwner=owner.text.toString();secrets.githubRepo=repo.text.toString();secrets.githubToken=ghToken.text.toString();secrets.githubBranch=ghBranch.text.toString();Toast.makeText(this,"Ключи сохранены в Android Keystore",Toast.LENGTH_SHORT).show()}.setNegativeButton("Отмена",null).show()
     }
     override fun onDestroy(){runCatching{worker.execute{runCatching{runBlocking{localModels.close()}}}};worker.shutdown();memory.close();super.onDestroy()}
 }

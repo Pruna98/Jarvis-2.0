@@ -35,3 +35,12 @@ Adapted from the public MIT-licensed AndroidHarness implementation patterns: exp
 
 ## Safety
 No arbitrary shell tool is exposed to the model. File tools are confined to app-private workspace. Existing files are backed up before replacement. Cloud requests require a configured provider and HTTPS endpoint.
+
+
+## Autonomous GitHub development (experimental milestone)
+- GitHub connection settings are stored in the app's encrypted preferences using Android Keystore.
+- Configure a fine-grained GitHub token with repository Contents read/write and Actions read permissions.
+- Jarvis can inspect the repository tree, read source files, and publish an atomic multi-file commit to a dedicated working branch. It never writes to the default branch.
+- Pushes to `jarvis-agent` and `jarvis-2.0/**` start the Android CI workflow. Jarvis can inspect the latest workflow run and artifact names.
+- The model receives no GitHub token. Source changes require a one-shot approval in the app.
+- Current limitation: downloading/installing the resulting APK from inside the app is not yet implemented. A green CI build is not a physical-device test.
