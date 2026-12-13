@@ -186,11 +186,22 @@ internal object TaskOrchestrator {
         var currentStepIndex = run.currentStepIndex
         var events = run.events
         var createdAtEpochMs = run.createdAtEpochMs
+        var updatedAtEpochMs = run.updatedAtEpochMs
         var failure = run.failure
 
         fun requireStatus(vararg allowed: RunStatus) {
             check(status in allowed) { "Transition not allowed from $status" }
         }
+
+        fun copy(
+            status: RunStatus = this.status,
+            steps: List<PlannedStep> = this.steps,
+            currentStepIndex: Int = this.currentStepIndex,
+            failure: String? = this.failure
+        ): MutableRun = MutableRun(
+            RunSnapshot(id, goal, status, steps, currentStepIndex, events,
+                createdAtEpochMs, updatedAtEpochMs, failure)
+        )
 
         fun event(type: RunEventType, stepId: String?, detail: String?, now: Long): MutableRun {
             check(events.size < RunSnapshot.MAX_EVENTS) { "Event limit reached" }
