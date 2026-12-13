@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit
 
 internal object QwenModelSpec {
     const val FILE_NAME = "Qwen3-8B-Q4_K_M.gguf"
-    const val DOWNLOAD_URL = "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/main/Qwen3-8B-Q4_K_M.gguf"
+    const val DOWNLOAD_URL = "https://huggingface.co/Qwen/Qwen3-8B-GGUF/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/Qwen3-8B-Q4_K_M.gguf"
     const val EXPECTED_BYTES = 5_027_783_488L
     const val SHA256 = "d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785"
     const val WORK_NAME = "jarvis-qwen3-8b-q4-k-m"
