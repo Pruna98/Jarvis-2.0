@@ -92,6 +92,13 @@ class InstallStatusReceiver : BroadcastReceiver() {
                     if (verified) "Джарвис обновлён до версии $installed."
                     else "Android сообщил об установке, но версия не подтверждена (ожидалась $expected, обнаружена $installed).",
                     Toast.LENGTH_LONG).show()
+                if (verified) {
+                    val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        runCatching { context.startActivity(launch) }
+                    }
+                }
             }
             else -> {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
