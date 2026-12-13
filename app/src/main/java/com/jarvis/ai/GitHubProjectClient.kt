@@ -68,9 +68,7 @@ internal class GitHubProjectClient(
         ensureBranch()
         val head = request("GET", "$repoPath/git/ref/heads/${segment(branch)}")
             .getJSONObject("object").getString("sha")
-        val parent = request("GET", "$repoPath/git/commits/${segment(head)}")
-        val baseTree = parent.getJSONObject("tree").getString("sha")
-        val entries = JSONArray()
+        val additions = JSONArray()
         val seen = mutableSetOf<String>()
         for (i in 0 until files.length()) {
             val item = files.getJSONObject(i)
@@ -78,19 +76,24 @@ internal class GitHubProjectClient(
             val body = item.getString("content")
             validatePath(path)
             require(seen.add(path)) { "Duplicate path in patch: $path" }
-            require(body.toByteArray(Charsets.UTF_8).size <= MAX_FILE_BYTES) { "File too large: $path" }
-            val blob = request("POST", "$repoPath/git/blobs", JSONObject()
-                .put("content", body).put("encoding", "utf-8"))
-            entries.put(JSONObject().put("path", path).put("mode", "100644")
-                .put("type", "blob").put("sha", blob.getString("sha")))
+            val bytes = body.toByteArray(Charsets.UTF_8)
+            require(bytes.size <= MAX_FILE_BYTES) { "File too large: $path" }
+            additions.put(JSONObject().put("path", path)
+                .put("contents", Base64.encodeToString(bytes, Base64.NO_WRAP)))
         }
-        val tree = request("POST", "$repoPath/git/trees", JSONObject()
-            .put("base_tree", baseTree).put("tree", entries))
-        val commit = request("POST", "$repoPath/git/commits", JSONObject()
-            .put("message", message).put("tree", tree.getString("sha")).put("parents", JSONArray().put(head)))
-        request("PATCH", "$repoPath/git/refs/heads/${segment(branch)}",
-            JSONObject().put("sha", commit.getString("sha")).put("force", false))
-        return "PATCH_COMMITTED\nBranch: $branch\nCommit: ${commit.getString("sha")}\nFiles: ${files.length()}\nCI: push workflow should start automatically."
+        // GraphQL createCommitOnBranch performs one optimistic, atomic commit.
+        // expectedHeadOid prevents overwriting another writer's newer branch head.
+        val query = "mutation(\\$input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: \\$input) { commit { oid url } } }"
+        val variables = JSONObject().put("input", JSONObject()
+            .put("branch", JSONObject()
+                .put("repositoryNameWithOwner", "$owner/$repository")
+                .put("branchName", branch))
+            .put("expectedHeadOid", head)
+            .put("fileChanges", JSONObject().put("additions", additions))
+            .put("message", JSONObject().put("headline", message)))
+        val data = graphql(query, variables)
+        val commit = data.getJSONObject("createCommitOnBranch").getJSONObject("commit")
+        return "PATCH_COMMITTED\\nBranch: $branch\\nCommit: ${commit.getString("oid")}\\nFiles: ${files.length()}\\nCI: push workflow should start automatically."
     }
 
     fun downloadReleaseApk(cacheDir: java.io.File): java.io.File {
@@ -236,6 +239,17 @@ internal class GitHubProjectClient(
             .getJSONObject("object").getString("sha")
         request("POST", "$repoPath/git/refs", JSONObject()
             .put("ref", "refs/heads/$branch").put("sha", base))
+    }
+
+    private fun graphql(query: String, variables: JSONObject): JSONObject {
+        val response = request("POST", "/graphql",
+            JSONObject().put("query", query).put("variables", variables))
+        val errors = response.optJSONArray("errors")
+        if (errors != null && errors.length() > 0) {
+            val message = errors.optJSONObject(0)?.optString("message").orEmpty()
+            error("GitHub GraphQL: ${message.take(300)}")
+        }
+        return response.getJSONObject("data")
     }
 
     private fun request(method: String, path: String, body: JSONObject? = null): JSONObject {
