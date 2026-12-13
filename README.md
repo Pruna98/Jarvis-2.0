@@ -11,6 +11,7 @@ Private Android assistant and autonomous-development foundation. Kotlin, Android
 - One-shot user approval before workspace file writes and Gradle execution; approval fails closed and is not remembered.
 - Secret redaction on tool output before it returns to model context.
 - Local GGUF import into private storage with staging, 12 GiB cap, storage headroom, GGUF magic/version validation, SHA-256, sync and rollback.
+- Automatic first-run Qwen3-8B Q4_K_M bootstrap (5,027,783,488 bytes) from the official Qwen Hugging Face repository; Wi-Fi/unmetered network constraint, persistent WorkManager job, HTTP Range/If-Range resume, ETag/Last-Modified tracking, fsynced resume checkpoints, exponential retry, visible progress/cancel notification, pinned SHA-256, GGUF validation and atomic activation.
 - Application-scoped local model manager with serialized lifecycle/inference, SHA-256 revalidation and automatic model reload after app restart.
 - Local-first Qwen3 agent loop: the on-device model chooses from the Jarvis tool registry using a constrained JSON protocol; Jarvis executes approved tools and returns their results to the same local model. Cloud tool-calling is an optional fallback, not required when the local model is loaded.
 - Pinned llama.cpp Android JNI runtime; Qwen3-8B Instruct Q4_K_M is the current import target.
@@ -18,9 +19,9 @@ Private Android assistant and autonomous-development foundation. Kotlin, Android
 - CI debug compilation, JVM tests, signed release build and release APK signature verification.
 
 ## Important limits
-- Model weights are not bundled in the APK because the Qwen3-8B Q4_K_M GGUF is several gigabytes; the user must select the GGUF file once through `/model`. Jarvis then verifies its SHA-256 and reloads it on later launches. A calculated hash checks file integrity, not model provenance.
+- Model weights are not bundled in the APK. On first launch, Jarvis automatically queues the official Qwen3-8B Q4_K_M download (5.03 GB); it starts on an unmetered Wi-Fi connection to avoid consuming mobile data. WorkManager persists the job across app/process restarts and retries transient failures. The downloader resumes only from fsynced byte checkpoints using HTTP Range and ETag/If-Range, then verifies the pinned 5,027,783,488-byte size, SHA-256 and GGUF header before atomically activating the model. A partial file is never loaded. `/download-model` retries a failed/paused bootstrap; `/model` remains available for a user-supplied GGUF.
 - Resource preflight is conservative and does not guarantee that vendor firmware, memory fragmentation or thermal conditions will permit sustained inference.
-- The current app still uses SQLite, not Room. There is no durable resumable run manager, general plugin registry, plan mode, unified cloud/local provider contract, GPU fallback, model download catalog, multi-file patch/undo UI or instrumentation test on the target phone.
+- The current app still uses SQLite, not Room. There is no durable resumable agent-run manager, general plugin registry, plan mode, unified cloud/local provider contract, GPU fallback, model download catalog for alternate models, multi-file patch/undo UI or instrumentation test on the target phone.
 - The Gradle runner is orchestration code, not a bundled on-device Android build environment. This APK does not contain Android JDK, Gradle runtime, Android SDK/build-tools or aapt2.
 - A green CI build does not prove Qwen3 inference or sustained stability on the OnePlus Nord 6.
 
