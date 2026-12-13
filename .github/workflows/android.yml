@@ -9,7 +9,7 @@ permissions:
   contents: read
 concurrency:
   group: jarvis-android-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 env:
   ANDROID_HOME: /usr/local/lib/android/sdk
 jobs:
