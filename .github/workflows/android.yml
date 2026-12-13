@@ -27,7 +27,7 @@ jobs:
           gradle-version: "8.13"
       - name: Install Android SDK, NDK and CMake
         run: |
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.31.6"
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           echo "${ANDROID_HOME}/build-tools/36.0.0" >> "$GITHUB_PATH"
       - name: Compile debug APK with local inference runtime
@@ -58,7 +58,7 @@ jobs:
           gradle-version: "8.13"
       - name: Install Android SDK, NDK and CMake
         run: |
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865" "cmake;3.31.6"
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           echo "${ANDROID_HOME}/build-tools/36.0.0" >> "$GITHUB_PATH"
       - name: Prepare signing key
