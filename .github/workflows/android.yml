@@ -13,7 +13,7 @@ env:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,12 +25,12 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Install Android SDK
+      - name: Install Android SDK, NDK and CMake
         run: |
           "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           echo "${ANDROID_HOME}/build-tools/36.0.0" >> "$GITHUB_PATH"
-      - name: Compile debug APK
+      - name: Compile debug APK with local inference runtime
         env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
         run: gradle --no-daemon --max-workers=2 --stacktrace :app:assembleDebug
@@ -44,9 +44,11 @@ jobs:
   release:
     needs: verify
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -54,9 +56,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
-      - name: Install Android SDK
+      - name: Install Android SDK, NDK and CMake
         run: |
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           echo "${ANDROID_HOME}/build-tools/36.0.0" >> "$GITHUB_PATH"
       - name: Prepare signing key
@@ -71,12 +73,11 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/jarvis-release.p12"
           keytool -list -keystore "$RUNNER_TEMP/jarvis-release.p12" -storetype PKCS12 -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" >/dev/null
           echo "JARVIS_KEYSTORE_FILE=$RUNNER_TEMP/jarvis-release.p12" >> "$GITHUB_ENV"
-      - name: Build signed release APK
+      - name: Build signed release APK with local inference runtime
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        env:
           CMAKE_BUILD_PARALLEL_LEVEL: 2
         run: gradle --no-daemon --max-workers=2 --stacktrace :app:assembleRelease
       - name: Verify signature
