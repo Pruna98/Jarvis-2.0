@@ -160,9 +160,7 @@ class MainActivity:Activity(){
     private fun ui(){
         val root=LinearLayout(this).apply{orientation=1;setPadding(18,20,18,14);setBackgroundColor(0xFF10141D.toInt())}
         val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
-        head.addView(TextView(this).apply{text="ДЖАРВИС 2.0";textSize=22f;setTextColor(-1)},LinearLayout.LayoutParams(0,-2,1f))
-        head.addView(Button(this).apply{text="Qwen3";setOnClickListener{selectModel()}})
-        head.addView(Button(this).apply{text="Настройки";setOnClickListener{settings()}})
+        head.addView(TextView(this).apply{text="ДЖАРВИС 2.0";textSize=22f;setTextColor(-1)})
         root.addView(head);root.addView(TextView(this).apply{text="Qwen3-8B GGUF • llama.cpp • локальная память • workspace";setTextColor(0xFF9EABC2.toInt());textSize=12f})
         val scroll=ScrollView(this);feed=LinearLayout(this).apply{orientation=1};scroll.addView(feed);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -175,7 +173,7 @@ class MainActivity:Activity(){
         val pattern=Regex("(?iu)(код|исходник|репозитор|github|git|файл|функц|реализ|добав|измен|исправ|собери|сборк|apk|обнов|проект|тест|проверь|аудит|саморазвит|техническ\\s+паспорт)")
         return pattern.containsMatchIn(text)
     }
-    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val useAgent=requiresDevelopmentTools(text)||!localModelReady;val pending=line("Джарвис",if(useAgent)"Агент анализирует проект и инструменты…" else "Qwen3 обрабатывает запрос…");worker.execute{val result=runCatching{if(useAgent)agent.ask(text) else runBlocking{localModels.generate(text)}}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();if(text.equals("/settings",true)||text.equals("настройки",true)){settings();return};if(text.equals("/model",true)||text.equals("выбрать модель",true)){selectModel();return};line("Вы",text);val useAgent=requiresDevelopmentTools(text)||!localModelReady;val pending=line("Джарвис",if(useAgent)"Агент анализирует проект и инструменты…" else "Qwen3 обрабатывает запрос…");worker.execute{val result=runCatching{if(useAgent)agent.ask(text) else runBlocking{localModels.generate(text)}}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
     private fun selectModel(){val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"};startActivityForResult(intent,REQUEST_MODEL)}
     @Deprecated("Legacy activity result is retained for compatibility with the current Activity-based UI")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
