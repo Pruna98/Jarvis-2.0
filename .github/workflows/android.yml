@@ -16,6 +16,8 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -25,13 +27,15 @@ jobs:
           gradle-version: "8.13"
       - name: Install Android SDK
         run: |
-          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0"
+          "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.13113456" "cmake;3.31.6"
           yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null
           echo "${ANDROID_HOME}/build-tools/36.0.0" >> "$GITHUB_PATH"
       - name: Compile debug APK
-        run: gradle --no-daemon --stacktrace :app:assembleDebug
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: gradle --no-daemon --max-workers=2 --stacktrace :app:assembleDebug
       - name: Unit tests
-        run: gradle --no-daemon --stacktrace :app:testDebugUnitTest
+        run: gradle --no-daemon --max-workers=2 --stacktrace :app:testDebugUnitTest
       - uses: actions/upload-artifact@v4
         with:
           name: jarvis-2.0-debug
@@ -72,7 +76,9 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle --no-daemon --stacktrace :app:assembleRelease
+        env:
+          CMAKE_BUILD_PARALLEL_LEVEL: 2
+        run: gradle --no-daemon --max-workers=2 --stacktrace :app:assembleRelease
       - name: Verify signature
         run: |
           APK=app/build/outputs/apk/release/app-release.apk

@@ -1,6 +1,8 @@
 package com.jarvis.ai
 
 import android.app.*
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -13,6 +15,8 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import org.json.*
 import java.io.File
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
@@ -21,6 +25,7 @@ import java.util.concurrent.Executors
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
+import kotlinx.coroutines.runBlocking
 
 /** Local encrypted settings. The AES key is non-exportable in Android Keystore. */
 private class Secrets(private val a: Activity) {
@@ -123,14 +128,17 @@ class MainActivity:Activity(){
     private lateinit var agent:Agent
     private lateinit var feed:LinearLayout
     private lateinit var entry:EditText
+    @Volatile private var localRuntime:LocalModelRuntime?=null
+    @Volatile private var localModelReady=false
     private val worker=Executors.newSingleThreadExecutor()
-    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);agent=Agent(this,secrets,memory,workspace,Builder(workspace));ui();if(memory.history().length()==0)line("Джарвис","Каркас 2.0 запущен. Настройте модель в «Настройки».")}
+    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);agent=Agent(this,secrets,memory,workspace,Builder(workspace));ui();worker.execute{val result=runCatching{runBlocking{LocalModelRuntime.create(applicationContext)}};result.onSuccess{localRuntime=it;runOnUiThread{line("Локальная модель","Движок llama.cpp инициализирован. Выберите GGUF-файл Qwen3-8B.")}}.onFailure{runOnUiThread{line("Локальная модель","Движок недоступен: ${it.message}")}}};if(memory.history().length()==0)line("Джарвис","Каркас 2.0 запущен. Выберите локальную модель Qwen3 для автономной работы.")}
     private fun ui(){
         val root=LinearLayout(this).apply{orientation=1;setPadding(18,20,18,14);setBackgroundColor(0xFF10141D.toInt())}
         val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         head.addView(TextView(this).apply{text="ДЖАРВИС 2.0";textSize=22f;setTextColor(-1)},LinearLayout.LayoutParams(0,-2,1f))
+        head.addView(Button(this).apply{text="Qwen3";setOnClickListener{selectModel()}})
         head.addView(Button(this).apply{text="Настройки";setOnClickListener{settings()}})
-        root.addView(head);root.addView(TextView(this).apply{text="Локальная память • workspace • агентные инструменты";setTextColor(0xFF9EABC2.toInt());textSize=12f})
+        root.addView(head);root.addView(TextView(this).apply{text="Qwen3-8B GGUF • llama.cpp • локальная память • workspace";setTextColor(0xFF9EABC2.toInt());textSize=12f})
         val scroll=ScrollView(this);feed=LinearLayout(this).apply{orientation=1};scroll.addView(feed);root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
         val row=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         entry=EditText(this).apply{hint="Команда Джарвису";setTextColor(-1);setHintTextColor(0xFF9EABC2.toInt());maxLines=4}
@@ -138,7 +146,12 @@ class MainActivity:Activity(){
         root.addView(row);setContentView(root)
     }
     private fun line(who:String,text:String):View{val v=TextView(this).apply{this.text="$who: $text";textSize=15f;setTextColor(-1);setPadding(12,10,12,10);setBackgroundColor(0xFF1B2432.toInt())};feed.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7});return v}
-    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис","Выполняю…");worker.execute{val result=runCatching{agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис",if(localModelReady)"Qwen3 обрабатывает запрос…" else "Выполняю…");worker.execute{val result=runCatching{if(localModelReady)runBlocking{localRuntime!!.generate(text)}else agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun selectModel(){val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"};startActivityForResult(intent,REQUEST_MODEL)}
+    @Deprecated("Legacy activity result is retained for compatibility with the current Activity-based UI")
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode!=REQUEST_MODEL||resultCode!=RESULT_OK)return;val uri=data?.data?:return;val pending=line("Локальная модель","Копирую GGUF в защищённое хранилище приложения…");worker.execute{val result=runCatching{val dir=File(filesDir,"models").apply{mkdirs()};val tmp=File(dir,"qwen3-model.gguf.tmp");contentResolver.openInputStream(uri)?.use{input->FileOutputStream(tmp).use{output->input.copyTo(output,1024*1024)}}?:error("Не удалось открыть выбранный файл");RandomAccessFile(tmp,"r").use{raf->val magic=ByteArray(4);raf.readFully(magic);require(String(magic,Charsets.US_ASCII)=="GGUF"){"Выбранный файл не является GGUF"}};val target=File(dir,"qwen3-8b-q4_k_m.gguf");if(target.exists())target.delete();check(tmp.renameTo(target)){"Не удалось сохранить модель"};runBlocking{localRuntime?.loadModel(target.absolutePath)?:error("Локальный движок ещё не готов")};target}.onSuccess{localModelReady=true}.onFailure{tmpDelete(filesDir)};runOnUiThread{feed.removeView(pending);line("Локальная модель",if(result.isSuccess)"Модель загружена: ${result.getOrNull()?.length()?.div(1024*1024)} МБ. Локальная генерация активна." else "Ошибка загрузки: ${result.exceptionOrNull()?.message}")}}}
+    private fun tmpDelete(base:File){runCatching{File(base,"models/qwen3-model.gguf.tmp").delete()}}
+    private companion object{const val REQUEST_MODEL=4102}
     private fun settings(){
         val box=LinearLayout(this).apply{orientation=1;setPadding(20,4,20,0)}
         fun field(h:String,v:String,secret:Boolean=false)=EditText(this).apply{hint=h;setText(v);if(secret)inputType=129}
@@ -146,5 +159,5 @@ class MainActivity:Activity(){
         box.addView(base);box.addView(model);box.addView(token)
         AlertDialog.Builder(this).setTitle("Модель и API").setView(box).setPositiveButton("Сохранить"){_,_->secrets.base=base.text.toString();secrets.model=model.text.toString();secrets.token=token.text.toString();Toast.makeText(this,"Ключ сохранён в Android Keystore",Toast.LENGTH_SHORT).show()}.setNegativeButton("Отмена",null).show()
     }
-    override fun onDestroy(){worker.shutdownNow();memory.close();super.onDestroy()}
+    override fun onDestroy(){worker.shutdownNow();runCatching{localRuntime?.close()};memory.close();super.onDestroy()}
 }
