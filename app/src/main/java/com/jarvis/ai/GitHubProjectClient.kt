@@ -171,10 +171,11 @@ internal class GitHubProjectClient(
     }
 
     private fun ensureBranch() {
-        val existing = runCatching { request("GET", "$repoPath/git/ref/heads/${segment(branch)}") }.getOrNull()
-        if (existing != null) return
         val repo = request("GET", repoPath)
         val defaultBranch = repo.getString("default_branch")
+        require(branch != defaultBranch) { "Safety stop: the working branch cannot be the repository default branch." }
+        val existing = runCatching { request("GET", "$repoPath/git/ref/heads/${segment(branch)}") }.getOrNull()
+        if (existing != null) return
         val base = request("GET", "$repoPath/git/ref/heads/${segment(defaultBranch)}")
             .getJSONObject("object").getString("sha")
         request("POST", "$repoPath/git/refs", JSONObject()
