@@ -3,6 +3,7 @@ package com.jarvis.ai
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 class BuildProcessRunnerTest {
@@ -14,7 +15,7 @@ class BuildProcessRunnerTest {
     }
 
     @Test fun rejectsTasksOutsideAllowlist() {
-        val root = createTempDir(prefix = "jarvis-build-test")
+        val root = Files.createTempDirectory("jarvis-build-test").toFile()
         try {
             script(root, "exit 0")
             val result = runCatching { BuildProcessRunner().run(root, "clean") }
