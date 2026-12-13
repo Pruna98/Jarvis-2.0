@@ -124,8 +124,8 @@ internal class LocalModelFileStore(context: Context) {
         val backup = File(root, "qwen3-8b-q4_k_m.gguf.previous")
         val checksum = File(root, target.name + ".sha256")
         val checksumBackup = File(root, target.name + ".sha256.previous")
-        if (!target.exists() && backup.exists()) backup.renameTo(target) else backup.delete()
-        if (!checksum.exists() && checksumBackup.exists()) checksumBackup.renameTo(checksum) else checksumBackup.delete()
+        if (!target.exists() && backup.exists()) backup.renameTo(target)
+        if (!checksum.exists() && checksumBackup.exists()) checksumBackup.renameTo(checksum)
     }
 
     private companion object {
