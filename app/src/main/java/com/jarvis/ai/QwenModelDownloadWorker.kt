@@ -57,8 +57,12 @@ internal class QwenModelDownloadWorker(
             if (runCatching { store.existing() }.getOrNull() != null) return@withContext Result.success()
 
             setForeground(foregroundInfo(0))
+            val resumeMetadata = readMetadata(store.downloadMetadataFile())
+            val durableOffset = resumeMetadata.getProperty("durable_bytes")?.toLongOrNull()
+            val safeOffset = ModelDownloadProtocol.safeResumeOffset(part.length(), durableOffset) ?: 0L
+            val remaining = (QwenModelSpec.EXPECTED_BYTES - safeOffset).coerceAtLeast(0L)
+            val required = if (remaining == 0L) 0L else remaining + STORAGE_HEADROOM
             val free = StatFs(part.parentFile!!.absolutePath).availableBytes
-            val required = (QwenModelSpec.EXPECTED_BYTES - part.length()).coerceAtLeast(0L) + STORAGE_HEADROOM
             if (free < required) {
                 val message = "Для Qwen3 нужно ещё не менее " + ((required - free) / (1024 * 1024)) + " МБ свободного места."
                 notifyFinished(false, message)
