@@ -167,14 +167,12 @@ internal class QwenModelDownloadWorker(
             if (responseLength > 0L && responseLength != QwenModelSpec.EXPECTED_BYTES - offset) {
                 throw ModelIntegrityException("Размер HTTP-ответа не совпадает с ожидаемым размером модели.")
             }
-            if (responseEtag.isNotBlank() || responseModified.isNotBlank()) {
-                val next = Properties().apply {
-                    if (responseEtag.isNotBlank()) setProperty("etag", responseEtag)
-                    if (responseModified.isNotBlank()) setProperty("last_modified", responseModified)
-                    setProperty("durable_bytes", offset.toString())
-                }
-                writeMetadata(metadataFile, next)
+            val next = Properties().apply {
+                if (responseEtag.isNotBlank()) setProperty("etag", responseEtag)
+                if (responseModified.isNotBlank()) setProperty("last_modified", responseModified)
+                setProperty("durable_bytes", offset.toString())
             }
+            writeMetadata(metadataFile, next)
 
             var lastPercent = -1
             var bytesSinceSync = 0L
