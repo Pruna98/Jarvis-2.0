@@ -104,6 +104,36 @@ internal class LocalModelFileStore(context: Context) {
     }
 
 
+    /** Re-open the last installed model after process restart and verify its stored SHA-256. */
+    fun existing(): ImportedModel? {
+        val target = File(root, "qwen3-8b-q4_k_m.gguf")
+        val checksum = File(root, target.name + ".sha256")
+        if (!target.isFile || !checksum.isFile || target.length() < MIN_GGUF_BYTES) return null
+        val expected = checksum.readText(Charsets.US_ASCII).trim()
+        require(expected.matches(Regex("[0-9a-f]{64}"))) { "Контрольная сумма локальной модели повреждена." }
+        val digest = MessageDigest.getInstance("SHA-256")
+        var total = 0L
+        target.inputStream().buffered().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                digest.update(buffer, 0, count)
+            }
+        }
+        val actual = digest.digest().joinToString("") { "%02x".format(it) }
+        require(actual == expected) { "SHA-256 локальной модели не совпадает. Повторно импортируйте GGUF через /model." }
+        val header = ByteArray(8)
+        target.inputStream().use { input -> require(input.read(header) == header.size && String(header, 0, 4, Charsets.US_ASCII) == "GGUF") { "Файл локальной модели больше не является корректной GGUF-моделью." } }
+        val version = (header[4].toInt() and 0xff) or
+            ((header[5].toInt() and 0xff) shl 8) or
+            ((header[6].toInt() and 0xff) shl 16) or
+            ((header[7].toInt() and 0xff) shl 24)
+        require(version in 2..3) { "Неподдерживаемая версия GGUF: $version." }
+        return ImportedModel(target, total, actual, version, false)
+    }
+
     fun confirm(model: ImportedModel) {
         File(root, model.file.name + ".previous").delete()
         File(root, model.file.name + ".sha256.previous").delete()
