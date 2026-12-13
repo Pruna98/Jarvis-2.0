@@ -223,11 +223,20 @@ internal class LocalModelFileStore(context: Context) {
     fun cleanupInterruptedImport() {
         File(root, "qwen3-8b-q4_k_m.gguf.importing").delete()
         val target = File(root, "qwen3-8b-q4_k_m.gguf")
-        val backup = File(root, "qwen3-8b-q4_k_m.gguf.previous")
+        val backup = File(root, target.name + ".previous")
         val checksum = File(root, target.name + ".sha256")
         val checksumBackup = File(root, target.name + ".sha256.previous")
-        if (!target.exists() && backup.exists()) backup.renameTo(target)
-        if (!checksum.exists() && checksumBackup.exists()) checksumBackup.renameTo(checksum)
+        // A crash between model promotion and checksum commit must restore the previous pair.
+        if (backup.exists() && (!target.exists() || !checksum.exists())) {
+            target.delete()
+            checksum.delete()
+            check(backup.renameTo(target)) { "Не удалось восстановить предыдущую модель после прерванной установки." }
+            if (checksumBackup.exists()) check(checksumBackup.renameTo(checksum)) {
+                "Не удалось восстановить контрольную сумму предыдущей модели."
+            }
+        } else if (!checksum.exists() && checksumBackup.exists()) {
+            check(checksumBackup.renameTo(checksum)) { "Не удалось восстановить контрольную сумму предыдущей модели." }
+        }
     }
 
     private companion object {
