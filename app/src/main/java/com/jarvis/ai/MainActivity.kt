@@ -106,6 +106,7 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
             .put("message",JSONObject().put("type","string"))
             .put("files",JSONObject().put("type","array").put("minItems",1).put("maxItems",20).put("items",fileSchema)),listOf("message","files")))
         put(schema("github_latest_build","Проверить последний CI-запуск и доступные артефакты рабочей ветки",JSONObject()))
+        put(schema("github_install_latest_release","Скачать последний успешно собранный Release APK, проверить package ID, версию и подпись, затем передать Android установщику с обязательным подтверждением пользователя",JSONObject()))
     }
     private fun call(msg:JSONArray):JSONObject{
         val u=s.base.trimEnd('/')+"/chat/completions";require(u.startsWith("https://")) { "Разрешены только HTTPS endpoint-адреса." }
@@ -126,6 +127,7 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         "github_read_file"->github().readFile(x.getString("path"),x.optString("ref",s.githubBranch))
         "github_apply_patch"->{val files=x.getJSONArray("files");val msg=x.getString("message");if(!ToolApprovalGate.request(a,"Подтверждение публикации изменений в GitHub","Репозиторий: ${s.githubOwner}/${s.githubRepo}\nВетка: ${s.githubBranch}\nФайлов: ${files.length()}\nИзменения попадут в отдельную ветку и запустят CI.")) "Публикация отменена или подтверждение не получено." else github().applyPatch(files,msg)}
         "github_latest_build"->github().latestBuild()
+        "github_install_latest_release"->{if(!ToolApprovalGate.request(a,"Подтверждение обновления Джарвиса","Скачать Release APK из GitHub Actions, проверить его подпись и передать Android PackageInstaller. Установка потребует подтверждения Android.")) "Обновление отменено или подтверждение не получено." else {val apk=github().downloadReleaseApk(File(a.cacheDir,"jarvis-ci-apk"));AndroidUpdateInstaller.install(a,apk)}}
         else->"Неизвестный инструмент: $n"
     }
     fun ask(text:String):String{
