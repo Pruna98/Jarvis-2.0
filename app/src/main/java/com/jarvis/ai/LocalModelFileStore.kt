@@ -104,6 +104,76 @@ internal class LocalModelFileStore(context: Context) {
     }
 
 
+    /** Stable paths for a resumable download. The partial file is never treated as an installed model. */
+    fun downloadPartFile(): File {
+        check(root.isDirectory || root.mkdirs()) { "Не удалось создать каталог моделей." }
+        return File(root, "qwen3-8b-q4_k_m.gguf.download.part")
+    }
+
+    fun downloadMetadataFile(): File = File(root, "qwen3-8b-q4_k_m.gguf.download.meta")
+
+    /** Verify the pinned upstream bytes, then atomically promote the partial file to the active model. */
+    fun installDownloadedFile(part: File, expectedBytes: Long, expectedSha256: String): ImportedModel =
+        IMPORT_LOCK.withLock {
+            check(part.canonicalFile == downloadPartFile().canonicalFile) { "Недопустимый путь временной модели." }
+            require(part.isFile && part.length() == expectedBytes) { "Размер загруженной модели не совпадает с эталонным." }
+            val digest = MessageDigest.getInstance("SHA-256")
+            part.inputStream().buffered().use { input ->
+                val buffer = ByteArray(1024 * 1024)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            val sha = digest.digest().joinToString("") { "%02x".format(it) }
+            if (sha != expectedSha256) throw ModelIntegrityException("SHA-256 модели не совпадает с эталоном Qwen. Частичный файл будет удалён.")
+            val header = ByteArray(8)
+            part.inputStream().use { input ->
+                require(input.read(header) == header.size && String(header, 0, 4, Charsets.US_ASCII) == "GGUF") {
+                    "Загруженный файл не является GGUF-моделью."
+                }
+            }
+            val version = (header[4].toInt() and 0xff) or
+                ((header[5].toInt() and 0xff) shl 8) or
+                ((header[6].toInt() and 0xff) shl 16) or
+                ((header[7].toInt() and 0xff) shl 24)
+            require(version in 2..3) { "Неподдерживаемая версия GGUF: $version." }
+
+            val target = File(root, "qwen3-8b-q4_k_m.gguf")
+            val backup = File(root, target.name + ".previous")
+            val checksumFile = File(root, target.name + ".sha256")
+            val checksumBackup = File(root, target.name + ".sha256.previous")
+            backup.delete()
+            checksumBackup.delete()
+            val hadPrevious = target.exists()
+            if (hadPrevious) check(target.renameTo(backup)) { "Не удалось сохранить прежнюю локальную модель." }
+            if (checksumFile.exists() && !checksumFile.renameTo(checksumBackup)) {
+                if (backup.exists()) backup.renameTo(target)
+                error("Не удалось сохранить контрольную сумму прежней модели.")
+            }
+            if (!part.renameTo(target)) {
+                if (backup.exists()) backup.renameTo(target)
+                if (checksumBackup.exists()) checksumBackup.renameTo(checksumFile)
+                error("Не удалось атомарно установить загруженную модель.")
+            }
+            val atomic = AtomicFile(checksumFile)
+            val stream = atomic.startWrite()
+            try {
+                stream.write(sha.toByteArray(Charsets.US_ASCII))
+                stream.write('\\n'.code)
+                atomic.finishWrite(stream)
+            } catch (error: Exception) {
+                atomic.failWrite(stream)
+                target.delete()
+                if (backup.exists()) backup.renameTo(target)
+                if (checksumBackup.exists()) checksumBackup.renameTo(checksumFile)
+                throw error
+            }
+            downloadMetadataFile().delete()
+            ImportedModel(target, expectedBytes, sha, version, hadPrevious)
+        }
+
     /** Re-open the last installed model after process restart and verify its stored SHA-256. */
     fun existing(): ImportedModel? {
         val target = File(root, "qwen3-8b-q4_k_m.gguf")
@@ -131,7 +201,7 @@ internal class LocalModelFileStore(context: Context) {
             ((header[6].toInt() and 0xff) shl 16) or
             ((header[7].toInt() and 0xff) shl 24)
         require(version in 2..3) { "Неподдерживаемая версия GGUF: $version." }
-        return ImportedModel(target, total, actual, version, false)
+        return ImportedModel(target, total, actual, version, File(root, target.name + ".previous").exists())
     }
 
     fun confirm(model: ImportedModel) {
