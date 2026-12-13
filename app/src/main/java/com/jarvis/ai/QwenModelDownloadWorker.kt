@@ -28,6 +28,7 @@ import java.io.EOFException
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Properties
@@ -94,6 +95,17 @@ internal class QwenModelDownloadWorker(
     private suspend fun downloadResumable(part: File, metadataFile: File) {
         var offset = part.length()
         val metadata = readMetadata(metadataFile)
+        val durableOffset = metadata.getProperty("durable_bytes")?.toLongOrNull()
+        if (offset > 0L && durableOffset == null) {
+            // Never resume an uncheckpointed legacy fragment.
+            part.delete()
+            metadataFile.delete()
+            offset = 0L
+        } else if (durableOffset != null && offset != durableOffset) {
+            // A process/device crash may leave an unsynced tail. Resume only from fsynced bytes.
+            offset = minOf(offset, durableOffset)
+            RandomAccessFile(part, "rw").use { it.setLength(offset); it.fd.sync() }
+        }
         val savedEtag = metadata.getProperty("etag").orEmpty()
         val savedModified = metadata.getProperty("last_modified").orEmpty()
         val connection = (URL(QwenModelSpec.DOWNLOAD_URL).openConnection() as HttpURLConnection).apply {
@@ -159,6 +171,7 @@ internal class QwenModelDownloadWorker(
                 val next = Properties().apply {
                     if (responseEtag.isNotBlank()) setProperty("etag", responseEtag)
                     if (responseModified.isNotBlank()) setProperty("last_modified", responseModified)
+                    setProperty("durable_bytes", offset.toString())
                 }
                 writeMetadata(metadataFile, next)
             }
@@ -182,6 +195,9 @@ internal class QwenModelDownloadWorker(
                         if (bytesSinceSync >= SYNC_INTERVAL_BYTES) {
                             output.flush()
                             output.fd.sync()
+                            val checkpoint = readMetadata(metadataFile)
+                            checkpoint.setProperty("durable_bytes", part.length().toString())
+                            writeMetadata(metadataFile, checkpoint)
                             bytesSinceSync = 0L
                         }
                         val percent = ((newSize * 100L) / QwenModelSpec.EXPECTED_BYTES).toInt()
@@ -193,6 +209,9 @@ internal class QwenModelDownloadWorker(
                     }
                     output.flush()
                     output.fd.sync()
+                    val checkpoint = readMetadata(metadataFile)
+                    checkpoint.setProperty("durable_bytes", part.length().toString())
+                    writeMetadata(metadataFile, checkpoint)
                 }
             }
             if (part.length() != QwenModelSpec.EXPECTED_BYTES) {
