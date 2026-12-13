@@ -170,7 +170,7 @@ class MainActivity:Activity(){
     }
     private fun line(who:String,text:String):View{val v=TextView(this).apply{this.text="$who: $text";textSize=15f;setTextColor(-1);setPadding(12,10,12,10);setBackgroundColor(0xFF1B2432.toInt())};feed.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7});return v}
     private fun requiresDevelopmentTools(text:String):Boolean {
-        val pattern=Regex("(?iu)(код|исходник|репозитор|github|git|файл|функц|реализ|добав|измен|исправ|собери|сборк|apk|обнов|проект|тест|проверь|аудит|саморазвит|техническ\\s+паспорт)")
+        val pattern=Regex("(?iu)(код|исходник|репозитор|github|git|файл|функц|реализ|добав|создай|создать|доработ|довед|разработ|напис|внедр|интегр|измен|исправ|собери|сборк|apk|обнов|проект|тест|проверь|аудит|саморазвит|техническ\\s+паспорт)")
         return pattern.containsMatchIn(text)
     }
     private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();if(text.equals("/settings",true)||text.equals("настройки",true)){settings();return};if(text.equals("/model",true)||text.equals("выбрать модель",true)){selectModel();return};line("Вы",text);val useAgent=requiresDevelopmentTools(text)||!localModelReady;val pending=line("Джарвис",if(useAgent)"Агент анализирует проект и инструменты…" else "Qwen3 обрабатывает запрос…");worker.execute{val result=runCatching{if(useAgent)agent.ask(text) else runBlocking{localModels.generate(text)}}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
