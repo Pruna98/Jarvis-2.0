@@ -83,7 +83,7 @@ internal class GitHubProjectClient(
         }
         // GraphQL createCommitOnBranch performs one optimistic, atomic commit.
         // expectedHeadOid prevents overwriting another writer's newer branch head.
-        val query = "mutation(\\$input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: \\$input) { commit { oid url } } }"
+        val query = "mutation(" + "$" + "input: CreateCommitOnBranchInput!) { createCommitOnBranch(input: " + "$" + "input) { commit { oid url } } }"
         val variables = JSONObject().put("input", JSONObject()
             .put("branch", JSONObject()
                 .put("repositoryNameWithOwner", "$owner/$repository")
