@@ -3,24 +3,35 @@
 Private Android assistant and autonomous-development foundation. Kotlin, Android Keystore, SQLite, workspace-confined file tools and OpenAI-compatible tool calling.
 
 ## Implemented in this milestone
-- Russian native chat interface and configurable OpenAI-compatible provider.
+- Russian native chat interface and configurable OpenAI-compatible provider (HTTPS only).
 - AES-GCM API-key encryption backed by Android Keystore.
 - Local SQLite conversation and durable-note storage.
 - Bounded agent tool loop with explicit JSON tool schemas.
-- Workspace list/read/search/write tools; canonical path containment and automatic backups on overwrite.
-- Allowlisted Gradle task runner with output redirection, bounded log capture, timeout enforcement and JVM unit tests.
-- CI debug compilation, test stage, signed release build and APK signature verification.
+- Workspace list/read/search/write tools with canonical path containment, backups and atomic replacement.
+- One-shot user approval before workspace file writes and Gradle execution; approval fails closed and is not remembered.
+- Secret redaction on tool output before it returns to model context.
+- Local GGUF import into private storage with staging, 12 GiB cap, storage headroom, GGUF magic/version validation, SHA-256, sync and rollback.
+- Application-scoped local model manager with serialized lifecycle/inference and a conservative device RAM/ABI preflight.
+- Pinned llama.cpp Android JNI runtime; Qwen3-8B Instruct Q4_K_M is the current import target.
+- Allowlisted Gradle task runner with bounded logs and timeout; build evidence includes actual APK existence and SHA-256.
+- CI debug compilation, JVM tests, signed release build and release APK signature verification.
 
-## Important build limitation
-The Gradle runner is orchestration code, not a bundled on-device Android build environment. This APK does **not** yet contain an Android-compatible JDK, Gradle runtime, Android SDK platform/build-tools or aapt2. A normal desktop Gradle distribution cannot simply be downloaded into app-private storage and executed: Android 10+ applies executable-memory / writable-home restrictions. The on-device toolchain must be integrated using Android-compatible binaries and packaging, following a maintained implementation rather than pretending that checking for `gradlew` is sufficient.
+## Important limits
+- Model weights are not bundled or auto-downloaded; user selects a GGUF file. A calculated SHA-256 identifies the imported bytes but does not prove model provenance.
+- Resource preflight is conservative and does not guarantee that vendor firmware, memory fragmentation or thermal conditions will permit sustained inference.
+- The current app still uses SQLite, not Room. There is no durable resumable run manager, general tool registry, plan mode, unified cloud/local provider contract, GPU fallback, model download catalog, multi-file patch/undo UI or instrumentation test on the target phone.
+- The Gradle runner is orchestration code, not a bundled on-device Android build environment. This APK does not contain Android JDK, Gradle runtime, Android SDK/build-tools or aapt2.
+- A green CI build does not prove Qwen3 inference or sustained stability on the OnePlus Nord 6.
 
-## Target architecture
-1. Research and project inspection: retrieve source, docs and comparable implementations; record provenance.
-2. Code engine: plan changes, apply bounded patches, preserve snapshots and rollback.
-3. Verification engine: compile, static analysis, unit/instrumentation tests and independent checks.
-4. On-device build engine: Android-compatible JDK + Gradle + SDK/build-tools + aapt2, installed and verified on-device.
-5. Upgrade engine: build a new signed APK, verify package/signature/version, preserve app data and request Android's package installer to install; never claim an app can silently replace its own APK.
-6. Coordinator: checkpoints, approvals for destructive/security-sensitive actions, resource limits and recoverable task state.
+## Architecture direction
+Adapted from the public MIT-licensed AndroidHarness implementation patterns: explicit model lifecycle ownership, resource admission, staged model installation, permission gates, secret redaction and evidence-based verification. Jarvis does not copy AndroidHarness' coupled app wholesale; third-party components keep their own licenses.
+
+1. Research and project inspection with source provenance.
+2. Code engine with bounded patches, snapshots and rollback.
+3. Verification engine with compile, static analysis, tests and independent artifact checks.
+4. Android-compatible on-device build engine (not yet implemented).
+5. Upgrade engine with package/signature/version verification and Android installer handoff.
+6. Coordinator with checkpoints, approvals, resource limits and recoverable task state.
 
 ## Safety
-No arbitrary shell tool is exposed to the model. File tools are confined to app-private workspace. Existing files are backed up before replacement. Cloud requests are sent only after the user configures a provider.
+No arbitrary shell tool is exposed to the model. File tools are confined to app-private workspace. Existing files are backed up before replacement. Cloud requests require a configured provider and HTTPS endpoint.
