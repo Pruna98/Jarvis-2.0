@@ -149,8 +149,27 @@ class MainActivity:Activity(){
     private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис",if(localModelReady)"Qwen3 обрабатывает запрос…" else "Выполняю…");worker.execute{val result=runCatching{if(localModelReady)runBlocking{localRuntime!!.generate(text)}else agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
     private fun selectModel(){val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"};startActivityForResult(intent,REQUEST_MODEL)}
     @Deprecated("Legacy activity result is retained for compatibility with the current Activity-based UI")
-    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){super.onActivityResult(requestCode,resultCode,data);if(requestCode!=REQUEST_MODEL||resultCode!=RESULT_OK)return;val uri=data?.data?:return;val pending=line("Локальная модель","Копирую GGUF в защищённое хранилище приложения…");worker.execute{val result=runCatching{val dir=File(filesDir,"models").apply{mkdirs()};val tmp=File(dir,"qwen3-model.gguf.tmp");contentResolver.openInputStream(uri)?.use{input->FileOutputStream(tmp).use{output->input.copyTo(output,1024*1024)}}?:error("Не удалось открыть выбранный файл");RandomAccessFile(tmp,"r").use{raf->val magic=ByteArray(4);raf.readFully(magic);require(String(magic,Charsets.US_ASCII)=="GGUF"){"Выбранный файл не является GGUF"}};val target=File(dir,"qwen3-8b-q4_k_m.gguf");if(target.exists())target.delete();check(tmp.renameTo(target)){"Не удалось сохранить модель"};runBlocking{localRuntime?.loadModel(target.absolutePath)?:error("Локальный движок ещё не готов")};target}.onSuccess{localModelReady=true}.onFailure{tmpDelete(filesDir)};runOnUiThread{feed.removeView(pending);line("Локальная модель",if(result.isSuccess)"Модель загружена: ${result.getOrNull()?.length()?.div(1024*1024)} МБ. Локальная генерация активна." else "Ошибка загрузки: ${result.exceptionOrNull()?.message}")}}}
-    private fun tmpDelete(base:File){runCatching{File(base,"models/qwen3-model.gguf.tmp").delete()}}
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode!=REQUEST_MODEL||resultCode!=RESULT_OK)return
+        val uri=data?.data?:return
+        val pending=line("Локальная модель","Проверяю GGUF и безопасно сохраняю файл…")
+        worker.execute{
+            val result=runCatching{
+                val imported=runBlocking{LocalModelFileStore(this@MainActivity).import(uri)}
+                runBlocking{localRuntime?.loadModel(imported.file.absolutePath)?:error("Локальный движок ещё не готов")}
+                imported
+            }
+            if(result.isSuccess)localModelReady=true
+            runOnUiThread{
+                feed.removeView(pending)
+                val model=result.getOrNull()
+                line("Локальная модель",if(model!=null)
+                    "Модель проверена и загружена: ${model.bytes/1024/1024} МБ, GGUF v${model.ggufVersion}, SHA-256 ${model.sha256.take(16)}…"
+                    else "Ошибка импорта: ${result.exceptionOrNull()?.message}")
+            }
+        }
+    }
     private companion object{const val REQUEST_MODEL=4102}
     private fun settings(){
         val box=LinearLayout(this).apply{orientation=1;setPadding(20,4,20,0)}
