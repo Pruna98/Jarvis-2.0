@@ -157,7 +157,7 @@ class MainActivity:Activity(){
         worker.execute{
             val result=runCatching{
                 val store=LocalModelFileStore(this@MainActivity);store.cleanupInterruptedImport();val imported=runBlocking{store.import(uri)}
-                runBlocking{localRuntime?.loadModel(imported.file.absolutePath)?:error("Локальный движок ещё не готов")}
+                try{runBlocking{localRuntime?.loadModel(imported.file.absolutePath)?:error("Локальный движок ещё не готов")};store.confirm(imported)}catch(error:Exception){store.rollback(imported);throw error}
                 imported
             }
             if(result.isSuccess)localModelReady=true
