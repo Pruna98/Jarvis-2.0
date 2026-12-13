@@ -96,14 +96,15 @@ internal class QwenModelDownloadWorker(
         var offset = part.length()
         val metadata = readMetadata(metadataFile)
         val durableOffset = metadata.getProperty("durable_bytes")?.toLongOrNull()
-        if (offset > 0L && durableOffset == null) {
-            // Never resume an uncheckpointed legacy fragment.
+        val safeOffset = ModelDownloadProtocol.safeResumeOffset(offset, durableOffset)
+        if (safeOffset == null) {
+            // Never resume an uncheckpointed fragment.
             part.delete()
             metadataFile.delete()
             offset = 0L
-        } else if (durableOffset != null && offset != durableOffset) {
+        } else if (offset != safeOffset) {
             // A process/device crash may leave an unsynced tail. Resume only from fsynced bytes.
-            offset = minOf(offset, durableOffset)
+            offset = safeOffset
             RandomAccessFile(part, "rw").use { it.setLength(offset); it.fd.sync() }
         }
         val savedEtag = metadata.getProperty("etag").orEmpty()
@@ -140,11 +141,9 @@ internal class QwenModelDownloadWorker(
             val responseEtag = connection.getHeaderField("ETag").orEmpty()
             val responseModified = connection.getHeaderField("Last-Modified").orEmpty()
             if (offset > 0L && code == HttpURLConnection.HTTP_PARTIAL) {
-                val range = CONTENT_RANGE.matchEntire(connection.getHeaderField("Content-Range").orEmpty())
+                val range = ModelDownloadProtocol.parseContentRange(connection.getHeaderField("Content-Range").orEmpty())
                     ?: throw ModelIntegrityException("Сервер вернул некорректный Content-Range.")
-                val start = range.groupValues[1].toLong()
-                val total = range.groupValues[3].toLong()
-                if (start != offset || total != QwenModelSpec.EXPECTED_BYTES) {
+                if (range.start != offset || range.total != QwenModelSpec.EXPECTED_BYTES) {
                     throw ModelIntegrityException("Сервер продолжил загрузку с неверного смещения или размера.")
                 }
                 if (savedEtag.isNotBlank() && responseEtag.isNotBlank() && savedEtag != responseEtag) {
@@ -156,9 +155,9 @@ internal class QwenModelDownloadWorker(
                 part.delete()
                 offset = 0L
             } else if (code == HttpURLConnection.HTTP_PARTIAL) {
-                val range = CONTENT_RANGE.matchEntire(connection.getHeaderField("Content-Range").orEmpty())
-                    ?: throw ModelIntegrityException("Сервер вернул некорректный Content-Range.")
-                if (range.groupValues[1].toLong() != 0L || range.groupValues[3].toLong() != QwenModelSpec.EXPECTED_BYTES) {
+                if (!ModelDownloadProtocol.matchesRequestedRange(
+                        connection.getHeaderField("Content-Range").orEmpty(), 0L, QwenModelSpec.EXPECTED_BYTES
+                    )) {
                     throw ModelIntegrityException("Неверный диапазон первой части модели.")
                 }
             }
@@ -275,7 +274,6 @@ internal class QwenModelDownloadWorker(
         private const val MAX_RETRIES = 12
         private const val STORAGE_HEADROOM = 512L * 1024 * 1024
         private const val SYNC_INTERVAL_BYTES = 8L * 1024 * 1024
-        private val CONTENT_RANGE = Regex("bytes (\\d+)-(\\d+)/(\\d+)")
 
         fun enqueue(context: Context) {
             val constraints = Constraints.Builder()
