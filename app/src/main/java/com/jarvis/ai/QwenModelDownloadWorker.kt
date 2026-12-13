@@ -54,6 +54,7 @@ internal class QwenModelDownloadWorker(
         val store = LocalModelFileStore(applicationContext)
         val part = store.downloadPartFile()
         try {
+            store.cleanupInterruptedImport()
             if (runCatching { store.existing() }.getOrNull() != null) return@withContext Result.success()
 
             setForeground(foregroundInfo(0))
