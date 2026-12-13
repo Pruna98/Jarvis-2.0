@@ -93,6 +93,61 @@ internal class GitHubProjectClient(
         return "PATCH_COMMITTED\nBranch: $branch\nCommit: ${commit.getString("sha")}\nFiles: ${files.length()}\nCI: push workflow should start automatically."
     }
 
+    fun downloadReleaseApk(cacheDir: java.io.File): java.io.File {
+        requireConfigured()
+        val runs = request("GET", "$repoPath/actions/runs?branch=${segment(branch)}&event=push&status=success&per_page=10")
+            .optJSONArray("workflow_runs") ?: JSONArray()
+        for (i in 0 until runs.length()) {
+            val run = runs.getJSONObject(i)
+            if (run.optString("conclusion") != "success") continue
+            val runId = run.optLong("id")
+            val artifacts = request("GET", "$repoPath/actions/runs/$runId/artifacts")
+                .optJSONArray("artifacts") ?: continue
+            for (j in 0 until artifacts.length()) {
+                val artifact = artifacts.getJSONObject(j)
+                if (artifact.optString("name") != "jarvis-2.0-release" || artifact.optBoolean("expired")) continue
+                val id = artifact.getLong("id")
+                val connection = URL("https://api.github.com$repoPath/actions/artifacts/$id/zip")
+                    .openConnection() as HttpURLConnection
+                connection.connectTimeout = 20_000
+                connection.readTimeout = 120_000
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("Authorization", "Bearer $token")
+                connection.setRequestProperty("User-Agent", "Jarvis-Android-Agent")
+                try {
+                    val code = connection.responseCode
+                    require(code == 200) { "Artifact download HTTP $code" }
+                    cacheDir.mkdirs()
+                    java.util.zip.ZipInputStream(connection.inputStream.buffered()).use { zip ->
+                        while (true) {
+                            val entry = zip.nextEntry ?: break
+                            if (!entry.isDirectory && entry.name.substringAfterLast('/') == "app-release.apk") {
+                                val output = java.io.File(cacheDir, "jarvis-release-$runId.apk")
+                                var total = 0L
+                                output.outputStream().buffered().use { out ->
+                                    val buffer = ByteArray(64 * 1024)
+                                    while (true) {
+                                        val count = zip.read(buffer)
+                                        if (count < 0) break
+                                        total += count
+                                        require(total <= 250L * 1024 * 1024) { "APK exceeds 250 MiB limit." }
+                                        out.write(buffer, 0, count)
+                                    }
+                                }
+                                require(output.isFile && output.length() > 0) { "Downloaded APK is empty." }
+                                return output
+                            }
+                            zip.closeEntry()
+                        }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            }
+        }
+        error("No unexpired jarvis-2.0-release artifact from a successful CI run.")
+    }
+
     fun latestBuild(): String {
         requireConfigured()
         val response = request("GET", "$repoPath/actions/runs?branch=${segment(branch)}&event=push&per_page=5")
