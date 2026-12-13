@@ -160,13 +160,61 @@ internal class GitHubProjectClient(
         val artifactNames = (0 until artifacts.length()).mapNotNull { i ->
             artifacts.optJSONObject(i)?.takeIf { !it.optBoolean("expired") }?.optString("name")
         }
+        val jobs = request("GET", "$repoPath/actions/runs/$runId/jobs?per_page=20")
+            .optJSONArray("jobs") ?: JSONArray()
+        val diagnostics = StringBuilder()
+        for (i in 0 until jobs.length()) {
+            val job = jobs.optJSONObject(i) ?: continue
+            if (job.optString("conclusion") != "failure") continue
+            diagnostics.appendLine("FAILED JOB: ${job.optString("name")} (id=${job.optLong("id")})")
+            val steps = job.optJSONArray("steps") ?: JSONArray()
+            for (j in 0 until steps.length()) {
+                val step = steps.optJSONObject(j) ?: continue
+                if (step.optString("conclusion") == "failure") {
+                    diagnostics.appendLine("FAILED STEP: ${step.optString("name")}")
+                }
+            }
+            diagnostics.appendLine(downloadJobLogs(job.optLong("id")).takeLast(9000))
+        }
         return buildString {
             appendLine("Run: $runId")
             appendLine("Status: ${run.optString("status")}")
             appendLine("Conclusion: ${run.optString("conclusion")}")
             appendLine("Commit: ${run.optString("head_sha")}")
             appendLine("URL: ${run.optString("html_url")}")
-            append("Artifacts: ${artifactNames.joinToString().ifBlank { "none yet" }}")
+            appendLine("Artifacts: ${artifactNames.joinToString().ifBlank { "none yet" }}")
+            if (diagnostics.isNotEmpty()) appendLine("CI FAILURE DIAGNOSTICS:\\n$diagnostics")
+        }
+    }
+
+    private fun downloadJobLogs(jobId: Long): String {
+        if (jobId <= 0) return "No job id."
+        val connection = URL("https://api.github.com$repoPath/actions/jobs/$jobId/logs")
+            .openConnection() as HttpURLConnection
+        connection.connectTimeout = 15_000
+        connection.readTimeout = 60_000
+        connection.setRequestProperty("Accept", "application/vnd.github+json")
+        connection.setRequestProperty("Authorization", "Bearer $token")
+        connection.setRequestProperty("User-Agent", "Jarvis-Android-Agent")
+        try {
+            if (connection.responseCode !in 200..299) return "Unable to download CI logs: HTTP ${connection.responseCode}"
+            val output = StringBuilder()
+            java.util.zip.ZipInputStream(connection.inputStream.buffered()).use { zip ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    if (!entry.isDirectory && (entry.name.endsWith(".txt") || entry.name.endsWith(".log"))) {
+                        val bytes = zip.readBytes()
+                        output.appendLine("LOG FILE: ${entry.name}")
+                        output.append(String(bytes, Charsets.UTF_8).takeLast(9000))
+                    }
+                    zip.closeEntry()
+                }
+            }
+            return output.toString().takeLast(16_000).ifBlank { "CI logs were empty." }
+        } catch (error: Exception) {
+            return "CI log retrieval failed: ${error.javaClass.simpleName}"
+        } finally {
+            connection.disconnect()
         }
     }
 
