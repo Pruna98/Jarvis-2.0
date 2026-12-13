@@ -9,5 +9,5 @@ internal object SecretRedactor {
   Regex("""github_pat_[A-Za-z0-9_]{20,}"""),Regex("""\bAKIA[0-9A-Z]{16}\b"""),
   Regex("""\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+"""),Regex("""(?i)\bBearer\s+\S+"""))
  private val assignment=Regex("""(?i)\b(api[_-]?key|access[_-]?token|secret|password|passwd|authorization)\b(\s*[=:]\s*)([^\s,;]+)""")
- fun redact(text:String):String{var out=text;patterns.forEach{out=it.replace(out,"[REDACTED]")};return assignment.replace(out){"\${it.groupValues[1]}\${it.groupValues[2]}[REDACTED]"}}
+ fun redact(text:String):String{var out=text;patterns.forEach{out=it.replace(out,"[REDACTED]")};return assignment.replace(out){it.groupValues[1]+it.groupValues[2]+"[REDACTED]"}}
 }
