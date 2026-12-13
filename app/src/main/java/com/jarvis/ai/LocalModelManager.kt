@@ -28,8 +28,10 @@ internal class LocalModelManager private constructor(context:Context) {
  suspend fun load(model:LocalModelFileStore.ImportedModel)=lifecycle.withLock {
   val engine=runtime?:LocalModelRuntime.create(app).also{runtime=it}
   val fit=DeviceResourcePolicy.assess(app,model.bytes);check(fit.allowed){fit.reason?: "Модель не проходит проверку ресурсов."}
-  try{engine.loadModel(model.file.absolutePath);mutable.value=State.ModelReady(model.file.absolutePath,model.sha256)}
-  catch(e:Exception){mutable.value=State.Failed(e.message?: "Ошибка загрузки модели");throw e}
+  inference.withLock {
+   try{engine.loadModel(model.file.absolutePath);mutable.value=State.ModelReady(model.file.absolutePath,model.sha256)}
+   catch(e:Exception){mutable.value=State.Failed(e.message?: "Ошибка загрузки модели");throw e}
+  }
  }
  suspend fun generate(prompt:String):String=inference.withLock {
   require(prompt.isNotBlank()){"Пустой запрос."};check(mutable.value is State.ModelReady){"Локальная модель не загружена."}
