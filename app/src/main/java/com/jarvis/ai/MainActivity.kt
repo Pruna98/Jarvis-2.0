@@ -256,7 +256,23 @@ class MainActivity:Activity(){
         }
     }
     private fun ui(){
-        val root=LinearLayout(this).apply{orientation=1;setPadding(18,20,18,14);setBackgroundColor(0xFF10141D.toInt())}
+        // Draw edge-to-edge, but keep the chat composer above system bars and the IME.
+        window.setDecorFitsSystemWindows(false)
+        window.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+        window.statusBarColor=android.graphics.Color.TRANSPARENT
+        window.navigationBarColor=android.graphics.Color.TRANSPARENT
+        window.isNavigationBarContrastEnforced=false
+        val root=LinearLayout(this).apply{
+            orientation=1
+            setPadding(18,20,18,14)
+            setBackgroundColor(0xFF10141D.toInt())
+            setOnApplyWindowInsetsListener { view, insets ->
+                val bars=insets.getInsets(android.view.WindowInsets.Type.systemBars())
+                val ime=insets.getInsets(android.view.WindowInsets.Type.ime())
+                view.setPadding(18+bars.left,20+bars.top,18+bars.right,14+maxOf(bars.bottom,ime.bottom))
+                insets
+            }
+        }
         val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         head.addView(TextView(this).apply{text="ДЖАРВИС 2.0";textSize=22f;setTextColor(-1)})
         root.addView(head);root.addView(TextView(this).apply{text="Qwen3-8B GGUF • llama.cpp • локальная память • workspace";setTextColor(0xFF9EABC2.toInt());textSize=12f})
