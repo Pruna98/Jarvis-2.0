@@ -181,5 +181,5 @@ class MainActivity:Activity(){
         box.addView(base);box.addView(model);box.addView(token)
         AlertDialog.Builder(this).setTitle("Модель и API").setView(box).setPositiveButton("Сохранить"){_,_->secrets.base=base.text.toString();secrets.model=model.text.toString();secrets.token=token.text.toString();Toast.makeText(this,"Ключ сохранён в Android Keystore",Toast.LENGTH_SHORT).show()}.setNegativeButton("Отмена",null).show()
     }
-    override fun onDestroy(){worker.shutdownNow();runCatching{runBlocking{localModels.close()}};memory.close();super.onDestroy()}
+    override fun onDestroy(){runCatching{worker.execute{runCatching{runBlocking{localModels.close()}}}};worker.shutdown();memory.close();super.onDestroy()}
 }
