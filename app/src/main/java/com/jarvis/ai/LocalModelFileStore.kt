@@ -138,7 +138,7 @@ internal class LocalModelFileStore(context: Context) {
                 ((header[5].toInt() and 0xff) shl 8) or
                 ((header[6].toInt() and 0xff) shl 16) or
                 ((header[7].toInt() and 0xff) shl 24)
-            require(version in 2..3) { "Неподдерживаемая версия GGUF: $version." }
+            if (version !in 2..3) throw ModelIntegrityException("Неподдерживаемая версия GGUF: $version.")
 
             val target = File(root, "qwen3-8b-q4_k_m.gguf")
             val backup = File(root, target.name + ".previous")
@@ -161,7 +161,7 @@ internal class LocalModelFileStore(context: Context) {
             val stream = atomic.startWrite()
             try {
                 stream.write(sha.toByteArray(Charsets.US_ASCII))
-                stream.write('\\n'.code)
+                stream.write('\n'.code)
                 atomic.finishWrite(stream)
             } catch (error: Exception) {
                 atomic.failWrite(stream)
