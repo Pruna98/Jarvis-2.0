@@ -5,7 +5,7 @@ android {
     namespace="com.jarvis.ai"
     compileSdk=36
     ndkVersion="29.0.14206865"
-    defaultConfig { applicationId="com.jarvis.ai"; minSdk=33; targetSdk=36; versionCode=ciVersionCode; versionName="2.0.3"; externalNativeBuild { cmake { cppFlags += "-std=c++17" } }; ndk { abiFilters += listOf("arm64-v8a") } }
+    defaultConfig { applicationId="com.jarvis.ai"; minSdk=33; targetSdk=36; versionCode=ciVersionCode; versionName="2.0.4"; externalNativeBuild { cmake { cppFlags += "-std=c++17" } }; ndk { abiFilters += listOf("arm64-v8a") } }
     signingConfigs { create("release") { if(!store.isNullOrBlank()){storeFile=file(store);storeType="PKCS12";storePassword=System.getenv("KEYSTORE_PASSWORD");keyAlias=System.getenv("KEY_ALIAS");keyPassword=System.getenv("KEY_PASSWORD")} } }
     buildTypes {
         getByName("debug") { applicationIdSuffix=".debug";versionNameSuffix="-debug" }
@@ -20,5 +20,6 @@ android {
 dependencies {
     implementation(project(":llama-android"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
     testImplementation("junit:junit:4.13.2")
 }
