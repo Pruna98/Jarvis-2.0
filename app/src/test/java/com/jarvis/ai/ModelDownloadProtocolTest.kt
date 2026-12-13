@@ -21,9 +21,10 @@ class ModelDownloadProtocolTest {
 
     @Test fun resumeNeverUsesUnsyncedTail() {
         assertEquals(8_388_608L, ModelDownloadProtocol.safeResumeOffset(9_000_000L, 8_388_608L))
-        assertEquals(7_000_000L, ModelDownloadProtocol.safeResumeOffset(7_000_000L, 8_388_608L))
+        assertNull(ModelDownloadProtocol.safeResumeOffset(7_000_000L, 8_388_608L))
         assertNull(ModelDownloadProtocol.safeResumeOffset(7_000_000L, null))
         assertEquals(0L, ModelDownloadProtocol.safeResumeOffset(0L, null))
+        assertEquals(8_388_608L, ModelDownloadProtocol.safeResumeOffset(8_388_608L, 8_388_608L))
     }
 
     @Test fun pinnedQwenArtifactHasExactIntegrityMetadata() {
