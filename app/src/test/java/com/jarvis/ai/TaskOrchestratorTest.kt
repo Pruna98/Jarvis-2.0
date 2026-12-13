@@ -36,8 +36,11 @@ class TaskOrchestratorTest {
         run = accepted(TaskOrchestrator.requestApproval(run, 13))
         run = accepted(TaskOrchestrator.resolveApproval(run, false, 14))
         assertEquals(RunStatus.PAUSED, run.status)
-        assertEquals(RunStepStatus.SKIPPED, run.steps.single().status)
+        assertEquals(RunStepStatus.PENDING, run.steps.single().status)
         assertFalse(run.steps.single().status == RunStepStatus.SUCCEEDED)
+        run = accepted(TaskOrchestrator.start(run, 15))
+        run = accepted(TaskOrchestrator.beginCurrentStep(run, 16))
+        assertEquals(RunStepStatus.RUNNING, run.steps.single().status)
     }
 
     @Test fun terminalRunCannotBeCancelledAgain() {

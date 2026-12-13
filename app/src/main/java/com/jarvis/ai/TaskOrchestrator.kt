@@ -120,7 +120,9 @@ internal object TaskOrchestrator {
         val step = currentStep ?: error("No current step")
         check(step.status == RunStepStatus.WAITING_APPROVAL)
         if (!approved) {
-            val updated = steps.toMutableList().also { it[currentStepIndex] = step.copy(status = RunStepStatus.SKIPPED, result = "Approval denied") }
+            // Keep the step pending so the user can revise the plan and resume;
+            // denial must never strand a SKIPPED step at the current cursor.
+            val updated = steps.toMutableList().also { it[currentStepIndex] = step.copy(status = RunStepStatus.PENDING, result = "Approval denied; action not executed") }
             copy(status = RunStatus.PAUSED, steps = updated)
                 .event(RunEventType.APPROVAL_DENIED, step.id, "Approval denied; no action executed", now)
         } else {
