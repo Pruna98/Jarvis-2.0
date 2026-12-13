@@ -169,7 +169,7 @@ $toolGuide
                 prompt="Ошибка протокола: инструмент '$toolName' отсутствует в списке. Выбери только доступное имя или верни JSON с final. Доступные инструменты: $toolGuide"
                 return@repeat
             }
-            val args=command.optJSONObject("arguments")?:JSONObject()
+            val args=command?.optJSONObject("arguments")?:JSONObject()
             val result=runCatching{execute(toolName,args)}.getOrElse{"TOOL_ERROR: ${it.message}"}
             prompt="""Результат вызова инструмента '$toolName':
 ${SecretRedactor.redact(result).take(10000)}
