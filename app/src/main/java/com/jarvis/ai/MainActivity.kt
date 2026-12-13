@@ -171,7 +171,11 @@ class MainActivity:Activity(){
         root.addView(row);setContentView(root)
     }
     private fun line(who:String,text:String):View{val v=TextView(this).apply{this.text="$who: $text";textSize=15f;setTextColor(-1);setPadding(12,10,12,10);setBackgroundColor(0xFF1B2432.toInt())};feed.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7});return v}
-    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис",if(localModelReady)"Qwen3 обрабатывает запрос…" else "Выполняю…");worker.execute{val result=runCatching{if(localModelReady)runBlocking{localModels.generate(text)}else agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun requiresDevelopmentTools(text:String):Boolean {
+        val pattern=Regex("(?iu)(код|исходник|репозитор|github|git|файл|функц|реализ|добав|измен|исправ|собери|сборк|apk|обнов|проект|тест|проверь|аудит|саморазвит|техническ\\s+паспорт)")
+        return pattern.containsMatchIn(text)
+    }
+    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val useAgent=requiresDevelopmentTools(text)||!localModelReady;val pending=line("Джарвис",if(useAgent)"Агент анализирует проект и инструменты…" else "Qwen3 обрабатывает запрос…");worker.execute{val result=runCatching{if(useAgent)agent.ask(text) else runBlocking{localModels.generate(text)}}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
     private fun selectModel(){val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"};startActivityForResult(intent,REQUEST_MODEL)}
     @Deprecated("Legacy activity result is retained for compatibility with the current Activity-based UI")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
