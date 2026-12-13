@@ -156,6 +156,10 @@ internal class GitHubProjectClient(
         val runs = response.optJSONArray("workflow_runs") ?: JSONArray()
         if (runs.length() == 0) return "BUILD_NOT_FOUND: no push workflow runs for branch $branch."
         val run = runs.getJSONObject(0)
+        val currentHead = request("GET", "$repoPath/git/ref/heads/${segment(branch)}")
+            .getJSONObject("object").getString("sha")
+        val runHead = run.optString("head_sha")
+        val runMatchesCurrent = runHead == currentHead
         val runId = run.optLong("id")
         val artifacts = request("GET", "$repoPath/actions/runs/$runId/artifacts")
             .optJSONArray("artifacts") ?: JSONArray()
@@ -182,7 +186,9 @@ internal class GitHubProjectClient(
             appendLine("Run: $runId")
             appendLine("Status: ${run.optString("status")}")
             appendLine("Conclusion: ${run.optString("conclusion")}")
-            appendLine("Commit: ${run.optString("head_sha")}")
+            appendLine("Current branch head: $currentHead")
+            appendLine("Run commit: $runHead")
+            appendLine("Build matches current source: $runMatchesCurrent")
             appendLine("URL: ${run.optString("html_url")}")
             appendLine("Artifacts: ${artifactNames.joinToString().ifBlank { "none yet" }}")
             if (diagnostics.isNotEmpty()) appendLine("CI FAILURE DIAGNOSTICS:\\n$diagnostics")
