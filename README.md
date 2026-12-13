@@ -43,4 +43,5 @@ No arbitrary shell tool is exposed to the model. File tools are confined to app-
 - Jarvis can inspect the repository tree, read source files, and publish an atomic multi-file commit to a dedicated working branch. It never writes to the default branch.
 - Pushes to `jarvis-agent` and `jarvis-2.0/**` start the Android CI workflow. Jarvis can inspect the latest workflow run and artifact names.
 - The model receives no GitHub token. Source changes require a one-shot approval in the app.
-- Current limitation: downloading/installing the resulting APK from inside the app is not yet implemented. A green CI build is not a physical-device test.
+- Jarvis can download the successful CI Release artifact, validate package ID/version/signing certificate, and hand it to Android PackageInstaller with explicit user confirmation. Unknown-app install permission may need to be granted in Android settings.
+- Physical-device installation and runtime validation remain mandatory; a green CI build is not a physical-device test.
