@@ -190,6 +190,7 @@ internal object TaskOrchestrator {
         var createdAtEpochMs = run.createdAtEpochMs
         var updatedAtEpochMs = run.updatedAtEpochMs
         var failure = run.failure
+        val currentStep: PlannedStep? get() = steps.getOrNull(currentStepIndex)
 
         fun requireStatus(vararg allowed: RunStatus) {
             check(status in allowed) { "Transition not allowed from $status" }
