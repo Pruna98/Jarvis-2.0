@@ -96,6 +96,8 @@ internal class LocalModelFileStore(context: Context) {
                 ImportedModel(target, total, sha, version, hadPrevious)
             } catch (error: Exception) {
                 temp.delete()
+                if (!target.exists() && backup.exists()) backup.renameTo(target)
+                if (!checksumFile.exists() && checksumBackup.exists()) checksumBackup.renameTo(checksumFile)
                 throw error
             }
         }
