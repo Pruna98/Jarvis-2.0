@@ -95,7 +95,7 @@ internal class GitHubProjectClient(
 
     fun downloadReleaseApk(cacheDir: java.io.File): java.io.File {
         requireConfigured()
-        val runs = request("GET", "$repoPath/actions/runs?branch=${segment(branch)}&event=push&status=success&per_page=10")
+        val runs = request("GET", "$repoPath/actions/runs?branch=${segment(branch)}&event=push&per_page=20")
             .optJSONArray("workflow_runs") ?: JSONArray()
         for (i in 0 until runs.length()) {
             val run = runs.getJSONObject(i)
