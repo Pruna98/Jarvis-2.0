@@ -50,6 +50,7 @@ internal object AndroidUpdateInstaller {
         params.setAppPackageName(activity.packageName)
         params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_REQUIRED)
         val sessionId = installer.createSession(params)
+        activity.getSharedPreferences("jarvis_update", 0).edit().putLong("expected_version", archive.longVersionCode).apply()
         try {
             installer.openSession(sessionId).use { session ->
                 session.openWrite("base.apk", 0, apk.length()).use { output ->
@@ -83,8 +84,15 @@ class InstallStatusReceiver : BroadcastReceiver() {
                     context.startActivity(confirmation)
                 }
             }
-            PackageInstaller.STATUS_SUCCESS ->
-                Toast.makeText(context, "Обновление Джарвиса установлено. Перезапустите приложение.", Toast.LENGTH_LONG).show()
+            PackageInstaller.STATUS_SUCCESS -> {
+                val expected = context.getSharedPreferences("jarvis_update", 0).getLong("expected_version", -1L)
+                val installed = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }.getOrDefault(-1L)
+                val verified = expected > 0 && installed >= expected
+                Toast.makeText(context,
+                    if (verified) "Джарвис обновлён до версии $installed."
+                    else "Android сообщил об установке, но версия не подтверждена (ожидалась $expected, обнаружена $installed).",
+                    Toast.LENGTH_LONG).show()
+            }
             else -> {
                 val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE).orEmpty()
                 Toast.makeText(context, "Не удалось установить обновление: $message", Toast.LENGTH_LONG).show()
