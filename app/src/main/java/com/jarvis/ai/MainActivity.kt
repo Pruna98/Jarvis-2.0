@@ -233,11 +233,10 @@ class MainActivity:Activity(){
         secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this)
         localModels=LocalModelManager.create(applicationContext);modelStore=LocalModelFileStore(applicationContext)
         agent=Agent(this,secrets,memory,workspace,Builder(workspace),localModels)
-        modelStore.cleanupInterruptedImport()
         ui()
         registerReceiver(modelDownloadReceiver, IntentFilter(QwenModelSpec.ACTION_FINISHED), Context.RECEIVER_NOT_EXPORTED)
         worker.execute {
-            val init=runCatching { runBlocking { localModels.initialize() } }
+            val init=runCatching { modelStore.cleanupInterruptedImport(); runBlocking { localModels.initialize() } }
             if(init.isSuccess) {
                 val saved=runCatching { modelStore.existing() }.getOrNull()
                 if(saved!=null) {
