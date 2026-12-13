@@ -35,7 +35,7 @@ class BuildProcessRunnerTest {
     @Test fun timeoutIsAppliedBeforeReadingOutput() {
         val root = createTempDir(prefix = "jarvis-build-test")
         try {
-            script(root, "i=0; while [ $i -lt 10000 ]; do echo line-$i; i=$((i+1)); done; sleep 5")
+            script(root, "i=0; while [ \$i -lt 10000 ]; do echo line-\$i; i=$((i+1)); done; sleep 5")
             val start = System.nanoTime()
             val result = BuildProcessRunner(TimeUnit.MILLISECONDS.toMillis(150), 1024)
                 .run(root, "assembleDebug")
