@@ -214,12 +214,12 @@ internal class LocalModelFileStore(context: Context) {
         return ImportedModel(target, total, actual, version, File(root, target.name + ".previous").exists())
     }
 
-    fun confirm(model: ImportedModel) {
+    fun confirm(model: ImportedModel) = IMPORT_LOCK.withLock {
         File(root, model.file.name + ".previous").delete()
         File(root, model.file.name + ".sha256.previous").delete()
     }
 
-    fun rollback(model: ImportedModel) {
+    fun rollback(model: ImportedModel) = IMPORT_LOCK.withLock {
         val target = model.file
         val backup = File(root, target.name + ".previous")
         val checksum = File(root, target.name + ".sha256")
@@ -230,7 +230,7 @@ internal class LocalModelFileStore(context: Context) {
         if (checksumBackup.exists()) check(checksumBackup.renameTo(checksum)) { "Не удалось восстановить контрольную сумму предыдущей модели." }
     }
 
-    fun cleanupInterruptedImport() {
+    fun cleanupInterruptedImport() = IMPORT_LOCK.withLock {
         File(root, "qwen3-8b-q4_k_m.gguf.importing").delete()
         val target = File(root, "qwen3-8b-q4_k_m.gguf")
         val backup = File(root, target.name + ".previous")
