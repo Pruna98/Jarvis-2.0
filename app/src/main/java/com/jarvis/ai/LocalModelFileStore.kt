@@ -116,6 +116,14 @@ internal class LocalModelFileStore(context: Context) {
     fun installDownloadedFile(part: File, expectedBytes: Long, expectedSha256: String): ImportedModel =
         IMPORT_LOCK.withLock {
             check(part.canonicalFile == downloadPartFile().canonicalFile) { "Недопустимый путь временной модели." }
+            // A user may import another GGUF while this background download is in flight.
+            // Never replace a model that became valid after the worker started.
+            val alreadyInstalled = runCatching { existingUnlocked() }.getOrNull()
+            if (alreadyInstalled != null) {
+                part.delete()
+                downloadMetadataFile().delete()
+                return@withLock alreadyInstalled
+            }
             if (!part.isFile || part.length() != expectedBytes) throw ModelIntegrityException("Размер загруженной модели не совпадает с эталонным.")
             val digest = MessageDigest.getInstance("SHA-256")
             part.inputStream().buffered().use { input ->
@@ -175,7 +183,9 @@ internal class LocalModelFileStore(context: Context) {
         }
 
     /** Re-open the last installed model after process restart and verify its stored SHA-256. */
-    fun existing(): ImportedModel? {
+    fun existing(): ImportedModel? = IMPORT_LOCK.withLock { existingUnlocked() }
+
+    private fun existingUnlocked(): ImportedModel? {
         val target = File(root, "qwen3-8b-q4_k_m.gguf")
         val checksum = File(root, target.name + ".sha256")
         if (!target.isFile || !checksum.isFile || target.length() < MIN_GGUF_BYTES) return null
