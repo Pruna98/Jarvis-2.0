@@ -298,7 +298,18 @@ internal class GitHubProjectClient(
             !path.contains("\\") && path.split("/").none { it.isBlank() || it == "." || it == ".." }) {
             "Unsafe repository path."
         }
-        require(!path.startsWith(".git/")) { "Git metadata cannot be edited." }
+        val segments = path.split("/").map { it.lowercase() }
+        val name = segments.last()
+        require(segments.none { it == ".git" || it == ".env" || it.startsWith(".env.") ||
+            it in setOf("secrets", "credentials", "keystores", "private-keys") }) {
+            "Sensitive repository paths cannot be read or changed by the agent."
+        }
+        require(name !in setOf("local.properties", "gradle.properties", "keystore.properties",
+            "secrets.properties", "google-services.json", "service-account.json", "credentials.json") &&
+            listOf(".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".mobileprovision")
+                .none { name.endsWith(it) }) {
+            "Sensitive configuration or signing material is blocked from agent access."
+        }
     }
 
     private fun segment(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")
