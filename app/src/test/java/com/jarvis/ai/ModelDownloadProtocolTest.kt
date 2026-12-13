@@ -29,6 +29,6 @@ class ModelDownloadProtocolTest {
     @Test fun pinnedQwenArtifactHasExactIntegrityMetadata() {
         assertEquals(5_027_783_488L, QwenModelSpec.EXPECTED_BYTES)
         assertEquals(64, QwenModelSpec.SHA256.length)
-        assertTrue(QwenModelSpec.DOWNLOAD_URL.startsWith("https://huggingface.co/Qwen/"))
+        assertTrue(QwenModelSpec.DOWNLOAD_URL.contains("/resolve/7c41481f57cb95916b40956ab2f0b139b296d974/"))
     }
 }
