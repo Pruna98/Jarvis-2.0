@@ -43,7 +43,7 @@ internal class BuildProcessRunner(
                 return "BUILD_TIMEOUT after ${timeoutMillis}ms\n" + readBounded(log)
             }
 
-            return "BUILD_EXIT_CODE=${process.exitValue()}\n" + readBounded(log)
+            val code=process.exitValue()\n            return "BUILD_EXIT_CODE=${process.exitValue()}\\n" + readBounded(log) + artifactEvidence(root,task,code)
         } catch (e: InterruptedException) {
             process?.destroyForcibly()
             Thread.currentThread().interrupt()
@@ -54,6 +54,19 @@ internal class BuildProcessRunner(
         } finally {
             log.delete()
         }
+    }
+
+    private fun artifactEvidence(root: File, task: String, exitCode: Int): String {
+        val relative = when (task) {
+            "assembleDebug" -> "app/build/outputs/apk/debug/app-debug.apk"
+            "assembleRelease" -> "app/build/outputs/apk/release/app-release.apk"
+            else -> return ""
+        }
+        val receipt = runCatching { VerificationEvidence.buildReceipt(root, task, exitCode, relative) }.getOrNull()
+            ?: return "\\nAPK_VERIFICATION=FAILED"
+        return "\\nAPK_VERIFICATION=" + if (receipt.passed) "PASSED" else "FAILED" +
+            "\\nAPK_PATH=" + (receipt.artifactPath ?: "missing") +
+            "\\nAPK_SHA256=" + (receipt.artifactSha256 ?: "missing")
     }
 
     private fun readBounded(file: File): String {
