@@ -22,6 +22,8 @@ import java.net.URL
 import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.spec.GCMParameterSpec
@@ -63,7 +65,7 @@ private class Workspace(a:Activity){
     private fun file(p:String):File{val f=File(root,p).canonicalFile;require(f.path.startsWith(root.canonicalPath+File.separator)||f==root){"Запрещён выход за пределы workspace"};return f}
     fun ls(p:String=".")= (if(p==".")root else file(p)).listFiles().orEmpty().take(250).joinToString("\n"){(if(it.isDirectory)"DIR  " else "FILE ")+it.name}
     fun read(p:String):String{val f=file(p);require(f.isFile&&f.length()<262144){"Файл отсутствует или больше 256 КБ"};return f.readText()}
-    @Synchronized fun write(p:String,s:String):String{require(s.length<=524288){"Лимит файла 512 КБ"};val f=file(p);f.parentFile?.mkdirs();if(f.exists())f.copyTo(File(backup,"${System.currentTimeMillis()}-${UUID.randomUUID()}-${f.name}"));val t=File(f.parentFile,f.name+".tmp");t.writeText(s);if(f.exists()&&!f.delete()){t.delete();error("Не удалось заменить файл; оригинал сохранён")};check(t.renameTo(f)){"Не удалось атомарно сохранить файл"};return "Файл сохранён: $p; резервная копия создана при перезаписи."}
+    @Synchronized fun write(p:String,s:String):String{require(s.length<=524288){"Лимит файла 512 КБ"};val f=file(p);f.parentFile?.mkdirs();if(f.exists())f.copyTo(File(backup,"${System.currentTimeMillis()}-${UUID.randomUUID()}-${f.name}"));val t=File(f.parentFile,f.name+".tmp");try{t.outputStream().buffered().use{it.write(s.toByteArray(Charsets.UTF_8));it.flush()};try{Files.move(t.toPath(),f.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING)}catch(_:java.nio.file.AtomicMoveNotSupportedException){Files.move(t.toPath(),f.toPath(),StandardCopyOption.REPLACE_EXISTING)}}catch(e:Exception){t.delete();throw e};return "Файл сохранён: $p; резервная копия создана при перезаписи."}
     fun search(q:String):String{require(q.isNotBlank());val h=mutableListOf<String>();root.walkTopDown().filter{it.isFile&&it.length()<262144}.take(800).forEach{f->runCatching{f.useLines{ls->ls.forEachIndexed{i,l->if(l.contains(q,true)&&h.size<80)h.add("${f.relativeTo(root)}:${i+1}: ${l.take(240)}")}}}};return h.joinToString("\n").ifBlank{"Совпадений нет."}}
 }
 
@@ -91,19 +93,19 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
         put(schema("build_project","Запустить разрешённую Gradle-задачу",JSONObject().put("task",JSONObject().put("type","string").put("enum",JSONArray(listOf("assembleDebug","assembleRelease","testDebugUnitTest","lintDebug")))),listOf("task")))
     }
     private fun call(msg:JSONArray):JSONObject{
-        val u=s.base.trimEnd('/')+"/chat/completions";require(u.startsWith("https://")||u.startsWith("http://"))
+        val u=s.base.trimEnd('/')+"/chat/completions";require(u.startsWith("https://")) { "Разрешены только HTTPS endpoint-адреса." }
         val c=URL(u).openConnection() as HttpURLConnection;c.requestMethod="POST";c.connectTimeout=20000;c.readTimeout=120000;c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Authorization","Bearer ${s.token}")
         try{val body=JSONObject().put("model",s.model).put("messages",msg).put("tools",tools).put("tool_choice","auto").put("temperature",0.2);c.outputStream.use{it.write(body.toString().toByteArray())};val code=c.responseCode;val text=(if(code in 200..299)c.inputStream else c.errorStream).bufferedReader().use{it.readText()};if(code !in 200..299)error("HTTP $code: "+runCatching{JSONObject(text).optJSONObject("error")?.optString("message")}.getOrNull().orEmpty().take(400));return JSONObject(text)}finally{c.disconnect()}
     }
     private fun execute(n:String,x:JSONObject):String=when(n){
         "workspace_list"->w.ls(x.optString("path","."))
         "file_read"->w.read(x.getString("path"))
-        "file_write"->w.write(x.getString("path"),x.getString("content"))
+        "file_write"->{val path=x.getString("path");if(!ToolApprovalGate.request(a,"Подтверждение записи файла","Путь: "+path+"; размер: "+x.getString("content").length+" символов")) "Операция отменена или подтверждение не получено." else w.write(path,x.getString("content"))}
         "file_search"->w.search(x.getString("query"))
         "memory_save"->{m.save(x.getString("tag"),x.getString("content")); "Сохранено локально."}
         "memory_search"->m.find(x.getString("query"))
         "build_status"->b.status()
-        "build_project"->b.build(x.getString("task"))
+        "build_project"->{val task=x.getString("task");if(!ToolApprovalGate.request(a,"Подтверждение сборки","Gradle task: "+task+"; скрипты сборки могут выполнять код.")) "Сборка отменена или подтверждение не получено." else b.build(task)}
         else->"Неизвестный инструмент: $n"
     }
     fun ask(text:String):String{
@@ -115,7 +117,7 @@ private class Agent(private val a:Activity,private val s:Secrets,private val m:M
             val tc=msg.optJSONArray("tool_calls")
             if(tc==null||tc.length()==0){val answer=msg.optString("content","Пустой ответ модели");m.add("user",text);m.add("assistant",answer);return answer}
             msgs.put(JSONObject().put("role","assistant").put("content",msg.opt("content").takeUnless{it==JSONObject.NULL}).put("tool_calls",tc))
-            for(i in 0 until tc.length()){val t=tc.getJSONObject(i);val f=t.getJSONObject("function");val args=runCatching{JSONObject(f.optString("arguments","{}"))}.getOrElse{JSONObject()};val result=runCatching{execute(f.getString("name"),args)}.getOrElse{"TOOL_ERROR: ${it.message}"};msgs.put(JSONObject().put("role","tool").put("tool_call_id",t.optString("id")).put("content",result.take(10000)))}
+            for(i in 0 until tc.length()){val t=tc.getJSONObject(i);val f=t.getJSONObject("function");val args=runCatching{JSONObject(f.optString("arguments","{}"))}.getOrElse{JSONObject()};val result=runCatching{execute(f.getString("name"),args)}.getOrElse{"TOOL_ERROR: ${it.message}"};msgs.put(JSONObject().put("role","tool").put("tool_call_id",t.optString("id")).put("content",SecretRedactor.redact(result).take(10000)))}
         }
         error("Достигнут предел 7 циклов инструментов. Разбейте задачу на части.")
     }
@@ -128,10 +130,11 @@ class MainActivity:Activity(){
     private lateinit var agent:Agent
     private lateinit var feed:LinearLayout
     private lateinit var entry:EditText
-    @Volatile private var localRuntime:LocalModelRuntime?=null
+    private lateinit var localModels:LocalModelManager
+    private lateinit var modelStore:LocalModelFileStore
     @Volatile private var localModelReady=false
     private val worker=Executors.newSingleThreadExecutor()
-    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);agent=Agent(this,secrets,memory,workspace,Builder(workspace));ui();worker.execute{val result=runCatching{runBlocking{LocalModelRuntime.create(applicationContext)}};result.onSuccess{localRuntime=it;runOnUiThread{line("Локальная модель","Движок llama.cpp инициализирован. Выберите GGUF-файл Qwen3-8B.")}}.onFailure{runOnUiThread{line("Локальная модель","Движок недоступен: ${it.message}")}}};if(memory.history().length()==0)line("Джарвис","Каркас 2.0 запущен. Выберите локальную модель Qwen3 для автономной работы.")}
+    override fun onCreate(state:Bundle?){super.onCreate(state);secrets=Secrets(this);memory=Memory(this);workspace=Workspace(this);agent=Agent(this,secrets,memory,workspace,Builder(workspace));localModels=LocalModelManager.create(applicationContext);modelStore=LocalModelFileStore(applicationContext);modelStore.cleanupInterruptedImport();ui();worker.execute{val result=runCatching{runBlocking{localModels.initialize()}};result.onSuccess{runOnUiThread{line("Локальная модель","Движок llama.cpp инициализирован. Выберите GGUF-файл Qwen3-8B.")}}.onFailure{runOnUiThread{line("Локальная модель","Движок недоступен: ${it.message}")}}};if(memory.history().length()==0)line("Джарвис","Каркас 2.0 запущен. Выберите локальную модель Qwen3 для автономной работы.")}
     private fun ui(){
         val root=LinearLayout(this).apply{orientation=1;setPadding(18,20,18,14);setBackgroundColor(0xFF10141D.toInt())}
         val head=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -146,27 +149,27 @@ class MainActivity:Activity(){
         root.addView(row);setContentView(root)
     }
     private fun line(who:String,text:String):View{val v=TextView(this).apply{this.text="$who: $text";textSize=15f;setTextColor(-1);setPadding(12,10,12,10);setBackgroundColor(0xFF1B2432.toInt())};feed.addView(v,LinearLayout.LayoutParams(-1,-2).apply{bottomMargin=7});return v}
-    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис",if(localModelReady)"Qwen3 обрабатывает запрос…" else "Выполняю…");worker.execute{val result=runCatching{if(localModelReady)runBlocking{localRuntime!!.generate(text)}else agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
+    private fun send(){val text=entry.text.toString().trim();if(text.isEmpty())return;entry.text.clear();line("Вы",text);val pending=line("Джарвис",if(localModelReady)"Qwen3 обрабатывает запрос…" else "Выполняю…");worker.execute{val result=runCatching{if(localModelReady)runBlocking{localModels.generate(text)}else agent.ask(text)}.getOrElse{"Ошибка: ${it.message}"};runOnUiThread{feed.removeView(pending);line("Джарвис",result)}}}
     private fun selectModel(){val intent=Intent(Intent.ACTION_OPEN_DOCUMENT).apply{addCategory(Intent.CATEGORY_OPENABLE);type="application/octet-stream"};startActivityForResult(intent,REQUEST_MODEL)}
     @Deprecated("Legacy activity result is retained for compatibility with the current Activity-based UI")
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode!=REQUEST_MODEL||resultCode!=RESULT_OK)return
         val uri=data?.data?:return
-        val pending=line("Локальная модель","Проверяю GGUF и безопасно сохраняю файл…")
+        val pending=line("Локальная модель","Проверяю GGUF, свободную память и SHA-256…")
         worker.execute{
+            var imported:LocalModelFileStore.ImportedModel?=null
             val result=runCatching{
-                val store=LocalModelFileStore(this@MainActivity);store.cleanupInterruptedImport();val imported=runBlocking{store.import(uri)}
-                try{runBlocking{localRuntime?.loadModel(imported.file.absolutePath)?:error("Локальный движок ещё не готов")};store.confirm(imported)}catch(error:Exception){store.rollback(imported);throw error}
-                imported
+                val model=runBlocking{modelStore.import(uri)};imported=model
+                runBlocking{localModels.load(model)};modelStore.confirm(model);model
+            }.onFailure{
+                imported?.let{model->runCatching{modelStore.rollback(model)}}
+                runCatching{modelStore.cleanupInterruptedImport()}
             }
-            if(result.isSuccess)localModelReady=true
+            if(result.isSuccess)localModelReady=true else localModelReady=false
             runOnUiThread{
-                feed.removeView(pending)
-                val model=result.getOrNull()
-                line("Локальная модель",if(model!=null)
-                    "Модель проверена и загружена: ${model.bytes/1024/1024} МБ, GGUF v${model.ggufVersion}, SHA-256 ${model.sha256.take(16)}…"
-                    else "Ошибка импорта: ${result.exceptionOrNull()?.message}")
+                feed.removeView(pending);val model=result.getOrNull()
+                line("Локальная модель",if(model!=null) "Модель проверена и загружена: "+(model.bytes/1024/1024)+" МБ, GGUF v"+model.ggufVersion+", SHA-256 "+model.sha256.take(16)+"…" else "Ошибка импорта: "+result.exceptionOrNull()?.message)
             }
         }
     }
@@ -178,5 +181,5 @@ class MainActivity:Activity(){
         box.addView(base);box.addView(model);box.addView(token)
         AlertDialog.Builder(this).setTitle("Модель и API").setView(box).setPositiveButton("Сохранить"){_,_->secrets.base=base.text.toString();secrets.model=model.text.toString();secrets.token=token.text.toString();Toast.makeText(this,"Ключ сохранён в Android Keystore",Toast.LENGTH_SHORT).show()}.setNegativeButton("Отмена",null).show()
     }
-    override fun onDestroy(){worker.shutdownNow();runCatching{localRuntime?.close()};memory.close();super.onDestroy()}
+    override fun onDestroy(){worker.shutdownNow();runCatching{runBlocking{localModels.close()}};memory.close();super.onDestroy()}
 }
