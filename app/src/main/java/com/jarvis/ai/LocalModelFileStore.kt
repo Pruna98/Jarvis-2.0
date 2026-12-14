@@ -17,10 +17,24 @@ import kotlin.concurrent.withLock
  * A previous valid model is kept until the new file passes every check.
  */
 internal class LocalModelFileStore(context: Context) {
+    private val app = context.applicationContext
     private val root = File(context.filesDir, "models")
     private val resolver = context.contentResolver
 
     data class ImportedModel(val file: File, val bytes: Long, val sha256: String, val ggufVersion: Int, val hadPrevious: Boolean)
+
+    fun existing(): ImportedModel? = IMPORT_LOCK.withLock {
+        val imported = File(root, "qwen3-8b-q4_k_m.gguf")
+        val importedSha = runCatching { File(root, imported.name + ".sha256").readText().trim() }.getOrNull()
+        if (importedSha != null && importedSha.matches(Regex("[a-f0-9]{64}"))) {
+            val version = VerifiedGguf.verify(imported, imported.length(), importedSha) { Thread.currentThread().isInterrupted }
+            if (version != null) return@withLock ImportedModel(imported, imported.length(), importedSha, version, false)
+        }
+        val downloaded = QwenDefault.file(app)
+        val version = VerifiedGguf.verify(downloaded, QwenDefault.BYTES, QwenDefault.SHA) { Thread.currentThread().isInterrupted }
+            ?: return@withLock null
+        ImportedModel(downloaded, QwenDefault.BYTES, QwenDefault.SHA, version, false)
+    }
 
     suspend fun import(uri: Uri): ImportedModel = withContext(Dispatchers.IO) {
         IMPORT_LOCK.withLock {
